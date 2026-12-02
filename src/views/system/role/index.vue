@@ -24,6 +24,7 @@ import AiAgentAuthModal from './modules/ai-agent-auth-modal.vue';
 import FieldPolicyDrawer from './modules/field-policy-drawer.vue';
 
 const fieldPolicy = shallowRef<Api.SystemManage.OrdinaryCapabilities>();
+const pendingCardStatus = shallowRef<'1' | '2'>();
 const appStore = useAppStore();
 const authStore = useAuthStore();
 const maintenance = isMaintenanceConsole() ? useFieldMaintenance() : undefined;
@@ -85,6 +86,7 @@ function clearUnavailableFilters() {
 }
 
 watch(fieldPolicyIdentity, () => {
+  pendingCardStatus.value = undefined;
   fieldPolicy.value = undefined;
   clearUnavailableFilters();
 }, { flush: 'sync' });
@@ -263,11 +265,22 @@ const {
 } = useTableOperate(data, 'roleId', getData);
 
 // Replay cached tool filters when arriving from an AI result card.
+watch([pendingCardStatus, fieldPolicy], ([status, policy]) => {
+  if (!status || !policy) return;
+  pendingCardStatus.value = undefined;
+  if (fieldAllowed(policy.query, 'status')) {
+    searchParams.status = status;
+    void getData();
+  }
+});
+
 onMounted(async () => {
   if (maintenance) return;
   const aiQueryId = route.query.ai_query_id;
   if (typeof aiQueryId !== 'string' || !aiQueryId) return;
+  const identity = fieldPolicyIdentity.value;
   const { data: cache, error } = await fetchAiQueryCache(aiQueryId);
+  if (identity !== fieldPolicyIdentity.value || aiQueryId !== route.query.ai_query_id) return;
   if (error) {
     window.$message?.error($t('common.filterReplayLoadFailed'));
     return;
@@ -276,11 +289,8 @@ onMounted(async () => {
     window.$message?.info($t('common.filterReplayExpired'), { duration: 8000 });
     return;
   }
-  const filters = cache.filters || {};
-  if (filters.status === '1' || filters.status === '2') {
-    searchParams.status = filters.status;
-  }
-  await getData();
+  const status = cache.filters?.status;
+  if (status === '1' || status === '2') pendingCardStatus.value = status;
 });
 
 async function handleBatchDelete() {
