@@ -1,16 +1,24 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import { jsonClone } from '@sa/utils';
+import { computed, onScopeDispose, ref, watch } from 'vue';
 import { enableStatusOptions, userGenderOptions } from '@/constants/business';
 import {
   fetchGetAssignableRoles,
   fetchGetDeptTreeOption,
   fetchSaveUser,
+  fetchUserWriteForm,
   fetchUpdateUser,
   fetchUpdateUserDepartments,
   fetchUpdateUserRoles
 } from '@/service/api';
 import { useAuth } from '@/hooks/business/auth';
+import {
+  buildUserPatch,
+  completeRelation,
+  createUserDraft,
+  fieldCapability,
+  fieldRead,
+  userProfileFields
+} from '@/hooks/business/user-field-draft';
 import { useFormRules, useNaiveForm } from '@/hooks/common/form';
 import { getServerErrorMessage, useServerFieldErrors } from '@/hooks/common/server-field-errors';
 import { $t, localizedText } from '@/locales';
@@ -56,8 +64,51 @@ type UserFormModel = Api.SystemManage.UpdateUserParams & {
   roleIds: string[];
 };
 
-const canAssignRoles = computed(() => hasAuth('system:user:role-auth'));
-const canAssignDepartments = computed(() => hasAuth('system:dept:list'));
+const roleSetComplete = ref(false);
+const initialDepartmentChoice = ref(false);
+const writeForm = ref<Api.SystemManage.UserWriteForm | null>(null);
+const canAssignRoles = computed(
+  () =>
+    hasAuth('system:user:role-auth') &&
+    (props.operateType === 'add' ? writeForm.value?.assignRoles : roleSetComplete.value)
+);
+const canAssignDepartments = computed(
+  () =>
+    hasAuth('system:dept:list') &&
+    ((props.operateType === 'add' && (initialDepartmentChoice.value || writeForm.value?.assignDepartments)) ||
+      (props.operateType === 'edit' &&
+        props.rowData &&
+        fieldRead(props.rowData, 'departments') === 'plain' &&
+        fieldCapability(props.rowData, 'departments', 'replace') &&
+        Array.isArray(props.rowData.userDepts)) ||
+      (props.operateType === 'edit' &&
+        props.rowData &&
+        !Object.hasOwn(props.rowData, 'fieldAccess') &&
+        Array.isArray(props.rowData.userDepts)))
+);
+
+function canEdit(field: string) {
+  return Boolean(writeForm.value?.fields.includes(field));
+}
+
+const submitEnabled = computed(() =>
+  Boolean(
+    writeForm.value &&
+    (writeForm.value.canSubmit ||
+      (props.operateType === 'edit' && (canAssignRoles.value || canAssignDepartments.value)))
+  )
+);
+
+function showField(field: string) {
+  return (
+    canEdit(field) ||
+    Boolean(props.operateType === 'edit' && props.rowData && fieldRead(props.rowData, field) !== 'hidden')
+  );
+}
+
+function replacement(field: string) {
+  return props.operateType === 'edit' && props.rowData && canEdit(field) && fieldRead(props.rowData, field) !== 'plain';
+}
 
 const model = ref<UserFormModel>(createDefaultModel());
 
@@ -77,19 +128,20 @@ function createDefaultModel(): UserFormModel {
 type RuleKey = Extract<keyof UserFormModel, 'userName' | 'nickname' | 'password' | 'roleIds' | 'status'>;
 
 const rules = computed<Record<RuleKey, App.Global.FormRule[]>>(() => ({
-  userName: formRules.userName,
-  nickname: [defaultRequiredRule],
+  userName: canEdit('userName') ? formRules.userName : [],
+  nickname: [],
   password: formRules.pwd,
-  roleIds: canAssignRoles.value
-    ? [
-        {
-          required: true,
-          type: 'array',
-          message: $t('page.system.user.form.userRoleRequired')
-        }
-      ]
-    : [],
-  status: [defaultRequiredRule]
+  roleIds:
+    props.operateType === 'edit' && canAssignRoles.value
+      ? [
+          {
+            required: true,
+            type: 'array',
+            message: $t('page.system.user.form.userRoleRequired')
+          }
+        ]
+      : [],
+  status: canEdit('status') ? [defaultRequiredRule] : []
 }));
 
 const loading = ref(false);
@@ -97,6 +149,9 @@ const initializing = ref(false);
 const initialRoleIds = ref<string[]>([]);
 const initialDeptAssignments = ref<Api.SystemManage.UserDeptItem[]>([]);
 let initializationGeneration = 0;
+onScopeDispose(() => {
+  initializationGeneration += 1;
+});
 
 /** the enabled role options */
 const candidateRoles = ref<Api.SystemManage.AssignableRole[]>([]);
@@ -118,18 +173,27 @@ function mergeRoleOptions(roles: Api.SystemManage.AssignableRole[]) {
   candidateRoles.value = [...options.values()];
 }
 
-async function getRoleOptions(generation: number, currentRoleCodes: string[]) {
+async function getRoleOptions(generation: number, currentRoleCodes: Array<string | null>) {
+  const visibleCodes = currentRoleCodes.filter((code): code is string => typeof code === 'string');
   const resultSets = await Promise.all([
     fetchRoleCandidates(),
-    ...currentRoleCodes.map(roleCode => fetchRoleCandidates(roleCode))
+    ...visibleCodes.map(roleCode => fetchRoleCandidates(roleCode))
   ]);
   if (generation !== initializationGeneration) return;
   const roles = [...new Map(resultSets.flat().map(role => [role.roleId, role])).values()];
   mergeRoleOptions(roles);
+  roleSetComplete.value = Boolean(
+    props.rowData &&
+    completeRelation(
+      props.rowData,
+      'roles',
+      roles.map(role => role.roleCode)
+    )
+  );
 
   if (currentRoleCodes.length > 0) {
     const roleIdByCode = new Map(roles.map(role => [role.roleCode, role.roleId]));
-    model.value.roleIds = currentRoleCodes.flatMap(roleCode => {
+    model.value.roleIds = visibleCodes.flatMap(roleCode => {
       const roleId = roleIdByCode.get(roleCode);
       return roleId ? [roleId] : [];
     });
@@ -208,17 +272,12 @@ function handleInitModel() {
   candidateRoles.value = [];
   initialRoleIds.value = [];
   initialDeptAssignments.value = [];
+  roleSetComplete.value = false;
+  initialDepartmentChoice.value = false;
+  deptTreeData.value = [];
 
   if (props.operateType === 'edit' && props.rowData) {
-    const row = jsonClone(props.rowData);
-    Object.assign(model.value, {
-      userName: row.userName,
-      userGender: row.userGender,
-      nickname: row.nickname,
-      userPhone: row.userPhone,
-      userEmail: row.userEmail,
-      status: row.status
-    });
+    Object.assign(model.value, createUserDraft(props.rowData, userProfileFields, writeForm.value?.fields));
     const userDepts = props.rowData.userDepts || [];
     checkedDeptKeys.value = userDepts.map(d => d.deptId);
     primaryDeptId.value = userDepts.find(d => d.isPrimary)?.deptId || userDepts[0]?.deptId || '';
@@ -237,12 +296,14 @@ function recoverFromPartialUpdate() {
 }
 
 async function handleSubmit() {
-  if (initializing.value) return;
+  if (initializing.value || loading.value || !submitEnabled.value) return;
+  const generation = initializationGeneration;
   try {
     await validate();
   } catch {
     return;
   }
+  if (generation !== initializationGeneration || !submitEnabled.value) return;
   if (allSelectedDeptIds.value.length > 0 && !primaryDeptId.value) {
     window.$message?.error($t('page.system.user.form.primaryDeptRequired'));
     return;
@@ -272,6 +333,7 @@ async function handleSubmit() {
         res = await fetchUpdateUserRoles(props.rowData.userId, {
           roleIds: model.value.roleIds
         });
+        if (generation !== initializationGeneration) return;
         if (res.error) return;
         associationCommitted = true;
       }
@@ -279,23 +341,37 @@ async function handleSubmit() {
         res = await fetchUpdateUserDepartments(props.rowData.userId, {
           deptAssignments
         });
+        if (generation !== initializationGeneration) return;
         if (res.error) {
           if (associationCommitted) recoverFromPartialUpdate();
           return;
         }
         associationCommitted = true;
       }
-      res = await fetchUpdateUser(props.rowData.userId, profile);
-      if (res.error) {
-        if (associationCommitted) recoverFromPartialUpdate();
+      const patch = buildUserPatch(props.rowData, model.value, userProfileFields, writeForm.value!.fields);
+      if (Object.keys(patch).length > 0) {
+        res = await fetchUpdateUser(props.rowData.userId, patch);
+        if (res.error) {
+          if (associationCommitted) recoverFromPartialUpdate();
+          else if (!applyServerFieldErrors(res.error))
+            window.$message?.error(getServerErrorMessage(res.error) || $t('common.modifyFailed'));
+          return;
+        }
+      } else {
+        closeDrawer();
+        if (associationCommitted) emit('submitted');
         return;
       }
     } else {
       const payload: Api.SystemManage.CreateUserParams = {
-        ...profile,
+        userName: profile.userName,
+        status: profile.status,
+        ...Object.fromEntries(
+          Object.entries(profile).filter(([field, value]) => canEdit(field) && value !== '' && value != null)
+        ),
         password: model.value.password,
-        deptIds: canAssignDepartments.value ? deptAssignments : [],
-        ...(canAssignRoles.value ? { roleIds: model.value.roleIds } : {})
+        ...(canAssignDepartments.value && writeForm.value?.assignDepartments ? { deptIds: deptAssignments } : {}),
+        ...(canAssignRoles.value && model.value.roleIds.length ? { roleIds: model.value.roleIds } : {})
       };
       res = await fetchSaveUser(payload);
     }
@@ -317,20 +393,52 @@ async function handleSubmit() {
 
 watch(model, () => clearServerFieldErrors(), { deep: true });
 
+let formRequest = 0;
+async function loadWriteForm() {
+  const request = ++formRequest;
+  const generation = initializationGeneration;
+  const { data, error } = await fetchUserWriteForm(
+    props.operateType === 'add' ? { deptIds: allSelectedDeptIds.value } : { userId: props.rowData!.userId }
+  );
+  if (request !== formRequest || generation !== initializationGeneration) return;
+  writeForm.value = error ? null : data;
+  return writeForm.value;
+}
+
+watch(
+  () => (props.operateType === 'add' ? allSelectedDeptIds.value.join(',') : ''),
+  async () => {
+    if (!visible.value || initializing.value || props.operateType !== 'add') return;
+    writeForm.value = null;
+    await loadWriteForm();
+  }
+);
+
 watch(visible, async isVisible => {
+  writeForm.value = null;
   if (!isVisible) {
     initializationGeneration += 1;
     initializing.value = false;
     return;
   }
   const generation = ++initializationGeneration;
-  const currentRoleCodes = props.operateType === 'edit' && props.rowData ? [...props.rowData.roles] : [];
+  const currentRoleCodes =
+    props.operateType === 'edit' && props.rowData && Array.isArray(props.rowData.roles) ? [...props.rowData.roles] : [];
   handleInitModel();
   restoreValidation();
   initializing.value = true;
   try {
+    const form = await loadWriteForm();
+    if (generation !== initializationGeneration || !form) return;
+    initialDepartmentChoice.value = Boolean(form.assignDepartments);
+    if (props.operateType === 'edit' && props.rowData) {
+      Object.assign(model.value, createUserDraft(props.rowData, userProfileFields, form.fields));
+    }
     await Promise.all([
-      canAssignRoles.value ? getRoleOptions(generation, currentRoleCodes) : Promise.resolve(),
+      hasAuth('system:user:role-auth') &&
+      (props.operateType === 'add' ? form.assignRoles : props.rowData && fieldRead(props.rowData, 'roles') === 'plain')
+        ? getRoleOptions(generation, currentRoleCodes)
+        : Promise.resolve(),
       canAssignDepartments.value ? loadDeptTree(generation) : Promise.resolve()
     ]);
   } finally {
@@ -343,14 +451,32 @@ watch(visible, async isVisible => {
   <NDrawer v-model:show="visible" display-directive="show" :width="360">
     <NDrawerContent :title="title" :native-scrollbar="false" closable>
       <NForm ref="formRef" :model="model" :rules="rules">
-        <NFormItem v-bind="fieldProps('userName')" :label="$t('page.system.user.userName')" path="userName">
-          <NInput v-model:value="model.userName" :placeholder="$t('page.system.user.form.userName')" />
-        </NFormItem>
-        <NFormItem v-bind="fieldProps('nickname')" :label="$t('page.system.user.nickname')" path="nickname">
-          <NInput v-model:value="model.nickname" :placeholder="$t('page.system.user.form.nickname')" />
+        <NFormItem
+          v-if="showField('userName')"
+          v-bind="fieldProps('userName')"
+          :label="$t('page.system.user.userName')"
+          path="userName"
+        >
+          <NInput
+            v-model:value="model.userName"
+            :disabled="!canEdit('userName')"
+            :placeholder="$t('page.system.user.form.userName')"
+          />
         </NFormItem>
         <NFormItem
-          v-if="props.operateType === 'add'"
+          v-if="showField('nickname')"
+          v-bind="fieldProps('nickname')"
+          :label="$t('page.system.user.nickname')"
+          path="nickname"
+        >
+          <NInput
+            v-model:value="model.nickname"
+            :disabled="!canEdit('nickname')"
+            :placeholder="$t('page.system.user.form.nickname')"
+          />
+        </NFormItem>
+        <NFormItem
+          v-if="props.operateType === 'add' && canEdit('password')"
           v-bind="fieldProps('password')"
           :label="$t('page.system.user.password')"
           path="password"
@@ -363,19 +489,75 @@ watch(visible, async isVisible => {
             :placeholder="$t('page.system.user.form.password')"
           />
         </NFormItem>
-        <NFormItem :label="$t('page.system.user.userGender')" path="userGender">
-          <NRadioGroup v-model:value="model.userGender">
+        <NFormItem v-if="showField('userGender')" :label="$t('page.system.user.userGender')" path="userGender">
+          <NRadioGroup v-model:value="model.userGender" :disabled="!canEdit('userGender')">
             <NRadio v-for="item in userGenderOptions" :key="item.value" :value="item.value" :label="$t(item.label)" />
           </NRadioGroup>
         </NFormItem>
-        <NFormItem v-bind="fieldProps('userPhone')" :label="$t('page.system.user.userPhone')" path="userPhone">
-          <NInput v-model:value="model.userPhone" :placeholder="$t('page.system.user.form.userPhone')" />
+        <NFormItem
+          v-if="showField('userPhone')"
+          v-bind="fieldProps('userPhone')"
+          :label="$t('page.system.user.userPhone')"
+          path="userPhone"
+        >
+          <div class="w-full">
+            <p v-if="replacement('userPhone')" class="mb-2 text-sm text-muted-color">
+              {{ $t('page.system.user.form.replacementHint') }}
+            </p>
+            <p
+              v-if="props.operateType === 'edit' && props.rowData && fieldRead(props.rowData, 'userPhone') === 'masked'"
+              class="mb-2"
+            >
+              {{ props.rowData.userPhone }}
+            </p>
+            <NInput
+              v-model:value="model.userPhone"
+              :disabled="!canEdit('userPhone')"
+              :placeholder="$t('page.system.user.form.userPhone')"
+            />
+            <NButton
+              v-if="props.operateType === 'edit' && canEdit('userPhone')"
+              text
+              class="mt-2"
+              @click="model.userPhone = null"
+            >
+              {{ $t('fieldPolicy.clearValue') }}
+            </NButton>
+          </div>
         </NFormItem>
-        <NFormItem v-bind="fieldProps('userEmail')" :label="$t('page.system.user.userEmail')" path="email">
-          <NInput v-model:value="model.userEmail" :placeholder="$t('page.system.user.form.userEmail')" />
+        <NFormItem
+          v-if="showField('userEmail')"
+          v-bind="fieldProps('userEmail')"
+          :label="$t('page.system.user.userEmail')"
+          path="userEmail"
+        >
+          <div class="w-full">
+            <p v-if="replacement('userEmail')" class="mb-2 text-sm text-muted-color">
+              {{ $t('page.system.user.form.replacementHint') }}
+            </p>
+            <p
+              v-if="props.operateType === 'edit' && props.rowData && fieldRead(props.rowData, 'userEmail') === 'masked'"
+              class="mb-2"
+            >
+              {{ props.rowData.userEmail }}
+            </p>
+            <NInput
+              v-model:value="model.userEmail"
+              :disabled="!canEdit('userEmail')"
+              :placeholder="$t('page.system.user.form.userEmail')"
+            />
+            <NButton
+              v-if="props.operateType === 'edit' && canEdit('userEmail')"
+              text
+              class="mt-2"
+              @click="model.userEmail = null"
+            >
+              {{ $t('fieldPolicy.clearValue') }}
+            </NButton>
+          </div>
         </NFormItem>
-        <NFormItem :label="$t('page.system.user.userStatus')" path="status">
-          <NRadioGroup v-model:value="model.status">
+        <NFormItem v-if="showField('status')" :label="$t('page.system.user.userStatus')" path="status">
+          <NRadioGroup v-model:value="model.status" :disabled="!canEdit('status')">
             <NRadio v-for="item in enableStatusOptions" :key="item.value" :value="item.value" :label="$t(item.label)" />
           </NRadioGroup>
         </NFormItem>
@@ -407,7 +589,7 @@ watch(visible, async isVisible => {
           />
         </NFormItem>
         <NFormItem
-          v-if="allSelectedDeptIds.length > 0"
+          v-if="canAssignDepartments && allSelectedDeptIds.length > 0"
           :label="$t('page.system.user.primaryDept')"
           path="primaryDeptId"
         >
@@ -417,9 +599,15 @@ watch(visible, async isVisible => {
         </NFormItem>
       </NForm>
       <template #footer>
+        <p v-if="!initializing && !submitEnabled">{{ $t('fieldPolicy.writeFormUnavailable') }}</p>
         <NSpace :size="16">
           <NButton @click="closeDrawer">{{ $t('common.cancel') }}</NButton>
-          <NButton type="primary" :loading="loading || initializing" :disabled="initializing" @click="handleSubmit">
+          <NButton
+            type="primary"
+            :loading="loading || initializing"
+            :disabled="initializing || !submitEnabled"
+            @click="handleSubmit"
+          >
             {{ $t('common.confirm') }}
           </NButton>
         </NSpace>
