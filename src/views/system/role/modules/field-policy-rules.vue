@@ -69,7 +69,17 @@ const columns = computed<DataTableColumns<Api.FieldManagement.Field>>(() => [
                 choice.access.operation,
                 choice.access.use
               ].join(' '),
-              options: choice.values.map(value => ({ value, label: label(value) })),
+              options: choice.values.map(value => ({
+                value,
+                label: label(
+                  value === 'deny' &&
+                    props.object.objectId === 'system.dept' &&
+                    field.maskId &&
+                    choice.access.operation === 'read'
+                    ? 'hidden'
+                    : value
+                )
+              })),
               onUpdateValue: (value: Api.FieldManagement.ChoiceValue) => {
                 if (!props.disabled) emit('change', setRule(props.rules, field, choice.access, value));
               }

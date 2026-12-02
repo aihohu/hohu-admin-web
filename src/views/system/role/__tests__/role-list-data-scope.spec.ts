@@ -64,7 +64,7 @@ vi.mock('@/hooks/common/table', async importOriginal => {
           size: 10,
           fieldPolicy: {
             read: ['role_name', 'role_code', 'data_scope', 'status'],
-            query: ['role_name', 'role_code', 'data_scope', 'status'],
+            query: ['role_code', 'status'],
             canCreate: true
           }
         }
@@ -115,6 +115,7 @@ const TableHeaderOperationStub = defineComponent({
 });
 
 import RoleList from '../index.vue';
+import RoleSearch from '../modules/role-search.vue';
 
 describe('role list data scope', () => {
   beforeEach(() => {
@@ -140,6 +141,7 @@ describe('role list data scope', () => {
     });
     await flushPromises();
 
+    expect(wrapper.getComponent(RoleSearch).props('allowedFields')).toEqual(['role_code', 'status']);
     const columns = wrapper
       .findComponent(NDataTableStub)
       .props('columns') as NaiveUI.TableColumn<Api.SystemManage.RoleSummary>[];

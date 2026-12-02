@@ -24,6 +24,7 @@ import AiAgentAuthModal from './modules/ai-agent-auth-modal.vue';
 import FieldPolicyDrawer from './modules/field-policy-drawer.vue';
 
 const fieldPolicy = shallowRef<Api.SystemManage.OrdinaryCapabilities>();
+const pendingCardStatus = shallowRef<'1' | '2'>();
 const appStore = useAppStore();
 const authStore = useAuthStore();
 const maintenance = isMaintenanceConsole() ? useFieldMaintenance() : undefined;
@@ -78,7 +79,30 @@ const searchParams: Api.SystemManage.RoleSearchParams = reactive({
   status: null
 });
 
-const roleRepair = useRolePolicyRepair({ identity: fieldPolicyIdentity, params: searchParams, repository: fieldPolicyRepository, fetchRoles: () => fetchGetRoleList(searchParams), canRepair: () => hasSuperAdminAuth('system:role:field-policy-view') });
+function clearUnavailableFilters() {
+  for (const key of ['roleName', 'roleCode', 'dataScope', 'status'] as const) {
+    if (!fieldAllowed(fieldPolicy.value?.query, key)) searchParams[key] = null;
+  }
+}
+
+watch(fieldPolicyIdentity, () => {
+  pendingCardStatus.value = undefined;
+  fieldPolicy.value = undefined;
+  clearUnavailableFilters();
+}, { flush: 'sync' });
+
+function fetchRoles() {
+  clearUnavailableFilters();
+  return fetchGetRoleList(searchParams);
+}
+
+const roleRepair = useRolePolicyRepair({
+  identity: fieldPolicyIdentity,
+  params: searchParams,
+  repository: fieldPolicyRepository,
+  fetchRoles,
+  canRepair: () => hasSuperAdminAuth('system:role:field-policy-view')
+});
 const repairMode = computed(() => Boolean(maintenance) || roleRepair.repairMode.value);
 async function maintenanceRoles(): Promise<Api.SystemManage.RoleList | null> {
   const identity = maintenance?.identity;
@@ -104,6 +128,7 @@ const { columns, columnChecks, data, loading, getData, getDataByPage, mobilePagi
   api: async () => maintenance ? { data: await maintenanceRoles() } : roleRepair.load(),
   transform: ({ data: page }) => {
     fieldPolicy.value = page?.fieldPolicy;
+    clearUnavailableFilters();
     return { data: page?.records ?? [], total: page?.total ?? 0, pageNum: page?.current ?? 1, pageSize: page?.size ?? 10 };
   },
   onPaginationParamsChange: params => {
@@ -240,11 +265,22 @@ const {
 } = useTableOperate(data, 'roleId', getData);
 
 // Replay cached tool filters when arriving from an AI result card.
+watch([pendingCardStatus, fieldPolicy], ([status, policy]) => {
+  if (!status || !policy) return;
+  pendingCardStatus.value = undefined;
+  if (fieldAllowed(policy.query, 'status')) {
+    searchParams.status = status;
+    void getData();
+  }
+});
+
 onMounted(async () => {
   if (maintenance) return;
   const aiQueryId = route.query.ai_query_id;
   if (typeof aiQueryId !== 'string' || !aiQueryId) return;
+  const identity = fieldPolicyIdentity.value;
   const { data: cache, error } = await fetchAiQueryCache(aiQueryId);
+  if (identity !== fieldPolicyIdentity.value || aiQueryId !== route.query.ai_query_id) return;
   if (error) {
     window.$message?.error($t('common.filterReplayLoadFailed'));
     return;
@@ -253,11 +289,8 @@ onMounted(async () => {
     window.$message?.info($t('common.filterReplayExpired'), { duration: 8000 });
     return;
   }
-  const filters = cache.filters || {};
-  if (filters.status === '1' || filters.status === '2') {
-    searchParams.status = filters.status;
-  }
-  await getData();
+  const status = cache.filters?.status;
+  if (status === '1' || status === '2') pendingCardStatus.value = status;
 });
 
 async function handleBatchDelete() {
@@ -304,6 +337,7 @@ async function onAgentMenuAuthClick(id: string) {
     <RoleSearch
       v-else-if="!fieldPolicyVisible"
       :model="searchParams"
+      :allowed-fields="fieldPolicy?.query"
       @update:model="Object.assign(searchParams, $event)"
       @search="getDataByPage"
     />

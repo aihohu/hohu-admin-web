@@ -171,10 +171,19 @@ export function useFieldPolicy(options: {
 
   function setListPolicy(value: Api.FieldManagement.ListPolicy) {
     if (!editable.value || objectId.value !== 'system.user') return;
-    if (!listPolicy.value) {
-      const owned = new Set(document.value?.listAccesses?.map(ruleKey));
-      rules.value = rules.value.filter(rule => !owned.has(ruleKey(rule)));
-      history.value = [];
+    {
+      const owned = new Set(
+        document.value?.listAccesses
+          ?.filter(rule => {
+            const purpose = rule.access.purpose.split('.')[1] as keyof Api.FieldManagement.FieldSelections;
+            return value[purpose] !== undefined && listPolicy.value?.[purpose] === undefined;
+          })
+          .map(ruleKey)
+      );
+      if (owned.size) {
+        rules.value = rules.value.filter(rule => !owned.has(ruleKey(rule)));
+        history.value = [];
+      }
     }
     listPolicy.value = structuredClone(value);
     clearPreview();
@@ -199,6 +208,7 @@ export function useFieldPolicy(options: {
       expectedVersion: value.headVersion,
       expectedBindingVersion: value.bindingVersion,
       rules: rules.value,
+      ...(value.departmentDefaults ? { departmentDefaults: true } : {}),
       ...(listPolicy.value ? { listPolicy: listPolicy.value } : {})
     };
   }
@@ -298,6 +308,31 @@ export function useFieldPolicy(options: {
       })
     );
   }
+  async function confirmDefaults(stamp: string, review: string) {
+    const current = manifest.value;
+    if (
+      !current?.capabilities.activate ||
+      busy.value ||
+      dirty.value ||
+      reloadRequired.value ||
+      unknownRequest.value ||
+      !reason.value.trim() ||
+      !review ||
+      (current.functionFieldDefaults !== false && current.departmentContactDefaults !== false)
+    )
+      return false;
+    return mutate(requestId =>
+      repo.confirmDefaults({
+        expectedVersion: current.headVersion,
+        expectedEpoch: current.epoch,
+        stamp,
+        review,
+        confirmed: true,
+        reason: reason.value,
+        requestId
+      })
+    );
+  }
   async function transitionManifest(operation: 'ready' | 'activate') {
     const value = manifest.value;
     if (
@@ -368,6 +403,7 @@ export function useFieldPolicy(options: {
     readyManifest,
     activateManifest,
     freeze,
+    confirmDefaults,
     checkReceipt
   };
 }
