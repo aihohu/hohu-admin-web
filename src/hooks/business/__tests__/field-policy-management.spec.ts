@@ -44,6 +44,8 @@ function repository() {
     publish: vi.fn().mockResolvedValue({ headVersion: '2' }),
     receipt: vi.fn().mockResolvedValue(null),
     roles: vi.fn(),
+    previewDefaults: vi.fn(),
+    confirmDefaults: vi.fn(),
     previewManifest: vi.fn(),
     build: vi.fn(),
     ready: vi.fn().mockResolvedValue({ headVersion: '2' }),

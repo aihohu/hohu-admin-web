@@ -35,7 +35,10 @@ const heading = ref<HTMLElement>();
 const openButton = ref<InstanceType<typeof NButton>>();
 const selection = computed(() => props.policy?.[purpose.value] ?? []);
 const options = computed(() => props.document.listFields?.[purpose.value] ?? []);
-const sensitiveOptions = computed(() => (props.document.sensitiveFields ?? []).filter(f => options.value.includes(f)));
+const maskedDefaults = computed(() => (purpose.value === 'read' ? (props.document.defaultMaskedRead ?? []) : []));
+const sensitiveOptions = computed(() =>
+  (props.document.sensitiveFields ?? []).filter(f => options.value.includes(f) && !maskedDefaults.value.includes(f))
+);
 const assigned = computed(() => new Set(checked.value));
 const listMenus = computed(() => new Set(props.document.listMenuIds ?? []));
 let lastOpener: HTMLElement | null = null;
@@ -133,11 +136,18 @@ function selectSensitive(values: (string | number)[]) {
   emit('change', { ...props.policy, [purpose.value]: selection.value, sensitive });
 }
 function selectFields(values: (string | number)[]) {
-  if (props.policy && !props.disabled)
-    emit('change', {
-      ...props.policy,
-      [purpose.value]: values.map(String).sort()
-    });
+  if (!props.policy || props.disabled) return;
+  const selected = values.map(String).sort();
+  const changed = { ...props.policy, [purpose.value]: selected };
+  if (props.policy.mode === 'restrict_selected' && purpose.value === 'read' && props.policy.sensitive?.read) {
+    changed.sensitive = {
+      ...props.policy.sensitive,
+      read: props.policy.sensitive.read.filter(
+        field => !maskedDefaults.value.includes(field) || !selected.includes(field)
+      )
+    };
+  }
+  emit('change', changed);
 }
 </script>
 
@@ -231,7 +241,7 @@ function selectFields(values: (string | number)[]) {
                 v-for="field in options"
                 :key="field"
                 :value="field"
-                :disabled="policy.sensitive?.[purpose]?.includes(field)"
+                :disabled="!maskedDefaults.includes(field) && policy.sensitive?.[purpose]?.includes(field)"
               >
                 {{ label(field) }}
               </NCheckbox>

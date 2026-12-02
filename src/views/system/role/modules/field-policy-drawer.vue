@@ -26,6 +26,7 @@ import { $t } from '@/locales';
 import UserListPermissions from './user-list-permissions.vue';
 import FieldPolicyRules from './field-policy-rules.vue';
 import FieldPolicyPreview from './field-policy-preview.vue';
+import TenantDefaultsPreview from './tenant-defaults-preview.vue';
 
 const props = defineProps<{
   roleId: string;
@@ -77,6 +78,11 @@ const roleTitle = computed(
 const object = computed(() => catalog.value?.objects.find(o => o.objectId === objectId.value));
 const advancedObject = computed(() => {
   const current = object.value;
+  if (current?.objectId === 'system.dept' && document.value?.departmentContactDefaults)
+    return {
+      ...current,
+      fields: current.fields.filter(f => ['phone', 'email'].includes(f.fieldId))
+    };
   if (!current || !model.listPolicy.value) return current;
   const owned = new Set(
     document.value?.listAccesses
@@ -163,6 +169,9 @@ onMounted(() => window.addEventListener('beforeunload', beforeUnload));
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
 async function save() {
   if (await model.publish()) message.success(label('candidateSaved'));
+}
+async function enableDefaults(stamp: string, review: string) {
+  if (visible.value && (await model.confirmDefaults(stamp, review))) message.success(label('defaultsEnabled'));
 }
 function confirmManifest() {
   const isCurrent = captureContext();
@@ -291,7 +300,12 @@ function confirmActivation(operation: 'ready' | 'activate') {
           {{ label('preview') }}
         </NButton>
         <component :is="model.listPolicy.value ? 'details' : 'section'" v-if="advancedObject" class="my-3">
-          <summary v-if="model.listPolicy.value">{{ label('otherUses') }}</summary>
+          <summary v-if="model.listPolicy.value">
+            {{ label('otherUses') }}
+          </summary>
+          <p v-if="objectId === 'system.dept' && document.departmentContactDefaults" class="mb-8px">
+            {{ label('deptContactsHint') }}
+          </p>
           <FieldPolicyRules
             :object="advancedObject"
             :rules="rules"
@@ -331,6 +345,15 @@ function confirmActivation(operation: 'ready' | 'activate') {
         <NButton type="primary" :disabled="!canPublish" @click="save">{{ label('saveCandidate') }}</NButton>
         <NDivider />
         <p class="mb-12px font-semibold">{{ label('tenantManifest') }}</p>
+        <TenantDefaultsPreview
+          v-if="manifest && (manifest.functionFieldDefaults === false || manifest.departmentContactDefaults === false)"
+          :key="[identity, roleId, manifest.tenantId, manifest.headVersion, manifest.epoch].join('/')"
+          :repository="repository"
+          :manifest="manifest"
+          :reason="reason"
+          :disabled="busy || dirty || reloadRequired || !!unknownRequest"
+          @confirm="enableDefaults"
+        />
         <NAlert v-if="manifest?.activationBlockers.includes('QUALIFICATION_REQUIRED')" type="warning" class="mb-12px">
           {{ label('qualificationRequired') }}
         </NAlert>

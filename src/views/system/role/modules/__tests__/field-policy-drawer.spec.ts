@@ -11,8 +11,13 @@ vi.mock('naive-ui', async importOriginal => ({
   useMessage: () => dialogs
 }));
 vi.mock('@/locales', () => ({ $t: (key: string) => key }));
-const container = defineComponent({ template: '<div><slot /><slot name="recommend" /><slot name="preview" /></div>' });
-const button = defineComponent({ props: ['disabled'], template: '<button :disabled="disabled"><slot /></button>' });
+const container = defineComponent({
+  template: '<div><slot /><slot name="recommend" /><slot name="preview" /></div>'
+});
+const button = defineComponent({
+  props: ['disabled'],
+  template: '<button :disabled="disabled"><slot /></button>'
+});
 const context = {
   catalogDigest: 'catalog',
   headVersion: '1',
@@ -36,7 +41,10 @@ const field = {
   ]
 } as Api.FieldManagement.Field;
 function repository(edit = true) {
-  const common = { ...context, capabilities: { ...context.capabilities, edit } };
+  const common = {
+    ...context,
+    capabilities: { ...context.capabilities, edit }
+  };
   return {
     catalog: vi.fn().mockResolvedValue({
       ...common,
@@ -46,7 +54,12 @@ function repository(edit = true) {
     }),
     object: vi.fn().mockResolvedValue({
       ...common,
-      role: { roleId: '201', roleName: 'Admin', roleCode: 'R_SUPER', dataScope: '1' },
+      role: {
+        roleId: '201',
+        roleName: 'Admin',
+        roleCode: 'R_SUPER',
+        dataScope: '1'
+      },
       objectId: 'system.user',
       bindingVersion: '0',
       rules: []
@@ -63,6 +76,8 @@ function repository(edit = true) {
     preview: vi.fn(),
     publish: vi.fn(),
     roles: vi.fn(),
+    previewDefaults: vi.fn(),
+    confirmDefaults: vi.fn(),
     previewManifest: vi.fn(),
     build: vi.fn(),
     ready: vi.fn(),
@@ -92,7 +107,12 @@ async function render(edit = true) {
     ])
   );
   const page = mount(FieldPolicyDrawer, {
-    props: { visible: false, roleId: '201', identity: '0/101', repository: repo },
+    props: {
+      visible: false,
+      roleId: '201',
+      identity: '0/101',
+      repository: repo
+    },
     global: {
       stubs: {
         ...stubs,
@@ -111,6 +131,58 @@ async function render(edit = true) {
   return { page, repo };
 }
 beforeEach(() => vi.clearAllMocks());
+it('opens the tenant defaults impact from role management without writing a candidate', async () => {
+  const { page, repo } = await render();
+  repo.manifest.mockResolvedValue({
+    ...context,
+    functionFieldDefaults: false,
+    items: [],
+    activationBlockers: []
+  });
+  repo.previewDefaults.mockResolvedValue({
+    ...context,
+    stamp: 'snapshot',
+    nextCursor: '201',
+    records: [
+      {
+        roleId: '201',
+        roleName: 'Sales',
+        changes: [
+          {
+            objectId: 'system.dept',
+            fieldId: 'phone',
+            access: { operation: 'read', purpose: 'management.read', use: '' },
+            action: null,
+            before: 'hidden',
+            after: 'masked'
+          }
+        ],
+        activeAllowlists: [],
+        pending: []
+      }
+    ]
+  });
+  await page.setProps({ visible: false });
+  await page.setProps({ visible: true });
+  await flushPromises();
+  const open = page.findAll('button').find(b => b.text().includes('fieldPolicy.previewDefaults'));
+  expect(open).toBeDefined();
+  await open!.trigger('click');
+  await flushPromises();
+  expect(page.text()).toContain('Sales');
+  expect(page.text()).toContain('masked');
+  repo.previewDefaults.mockRejectedValueOnce(new Error('FIELD_POLICY_VERSION_CONFLICT'));
+  await page
+    .findAll('button')
+    .find(b => b.text().includes('fieldPolicy.nextRoles'))!
+    .trigger('click');
+  await flushPromises();
+  expect(repo.previewDefaults.mock.calls.at(-1)?.slice(0, 2)).toEqual(['201', 'snapshot']);
+  expect(page.text()).not.toContain('Sales');
+  expect(page.text()).toContain('fieldPolicy.defaultsFailed');
+  expect(repo.publish).not.toHaveBeenCalled();
+  expect(repo.activate).not.toHaveBeenCalled();
+});
 it.each([false, true])('requires current-context confirmation before ready (identity changed: %s)', async changed => {
   const { page, repo } = await render();
   repo.manifest.mockResolvedValue({
@@ -193,7 +265,10 @@ it('invalidates a pending leave confirmation when identity changes', async () =>
   page.unmount();
 });
 it('does not apply a bulk confirmation to replaced metadata with the same object ID', async () => {
-  const object = { objectId: 'system.user', fields: [field] } as Api.FieldManagement.Object;
+  const object = {
+    objectId: 'system.user',
+    fields: [field]
+  } as Api.FieldManagement.Object;
   const page = mount(FieldPolicyRules, {
     props: { object, rules: [], disabled: false, complete: true },
     global: {
@@ -213,8 +288,54 @@ it('does not apply a bulk confirmation to replaced metadata with the same object
     .find(b => b.text() === 'fieldPolicy.bulkAllow')!
     .trigger('click');
   const confirmation = dialogs.warning.mock.calls[0][0];
-  await page.setProps({ object: { ...object, fields: [{ ...field, structural: true }] } });
+  await page.setProps({
+    object: { ...object, fields: [{ ...field, structural: true }] }
+  });
   confirmation.onPositiveClick();
   expect(page.emitted('change')).toBeUndefined();
   page.unmount();
+});
+
+it.each([false, true])('confirms only a complete defaults preview in the same open role (%s)', async changed => {
+  const { page, repo } = await render();
+  const state = {
+    ...context,
+    functionFieldDefaults: false,
+    departmentContactDefaults: false,
+    capabilities: { ...context.capabilities, activate: true },
+    items: [],
+    activationBlockers: []
+  };
+  repo.manifest.mockResolvedValue(state);
+  repo.previewDefaults
+    .mockResolvedValueOnce({ ...state, stamp: 'one', review: 'continue', nextCursor: '201', records: [] })
+    .mockResolvedValueOnce({ ...state, stamp: 'one', review: 'finished', nextCursor: null, records: [] });
+  const action = (key: string) => page.findAll('button').find(b => b.text() === 'fieldPolicy.' + key);
+  await action('reload')!.trigger('click');
+  await flushPromises();
+  page
+    .findAllComponents({ name: 'Input' })
+    .find(input => input.props('type') === 'textarea')!
+    .vm.$emit('update:value', 'reviewed defaults');
+  await action('previewDefaults')!.trigger('click');
+  await flushPromises();
+  expect(action('confirmDefaults')).toBeUndefined();
+  await action('nextRoles')!.trigger('click');
+  await flushPromises();
+  await action('confirmDefaults')!.trigger('click');
+  expect(repo.confirmDefaults).not.toHaveBeenCalled();
+  const confirm = dialogs.warning.mock.calls.at(-1)![0];
+  if (changed) await page.setProps({ visible: false });
+  await confirm.onPositiveClick();
+  if (changed) expect(repo.confirmDefaults).not.toHaveBeenCalled();
+  else
+    expect(repo.confirmDefaults).toHaveBeenCalledWith({
+      expectedVersion: '1',
+      expectedEpoch: '1',
+      stamp: 'one',
+      review: 'finished',
+      confirmed: true,
+      reason: 'reviewed defaults',
+      requestId: expect.any(String)
+    });
 });

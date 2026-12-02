@@ -33,6 +33,28 @@ async function setup() {
 }
 
 describe('role menu and user list field controls', () => {
+  it('hides default masked contacts with one read exception while keeping separate sensitive query grants', async () => {
+    const { page, button } = await setup();
+    try {
+      await page.setProps({
+        document: {
+          ...doc,
+          listFields: { read: ['user_phone'], query: ['user_phone'] },
+          defaultMaskedRead: ['user_phone']
+        },
+        policy: { ...policy, sensitive: { read: ['user_phone'], query: ['user_phone'] } }
+      });
+      await button('fieldPolicy.title').trigger('click');
+      expect(page.findAllComponents(NCheckboxGroup)).toHaveLength(1);
+      page.getComponent(NCheckboxGroup).vm.$emit('update:value', ['user_phone']);
+      expect(page.emitted('change')!.at(-1)).toEqual([
+        { ...policy, read: ['user_phone'], sensitive: { read: [], query: ['user_phone'] } }
+      ]);
+    } finally {
+      page.unmount();
+    }
+  });
+
   it('opens the fields for the user-list node without granting a menu, and returns focus to that node', async () => {
     const { page, button } = await setup();
     try {

@@ -37,6 +37,8 @@ declare namespace Api {
       freeze: boolean;
     };
     type Context = {
+      functionFieldDefaults?: boolean;
+      departmentContactDefaults?: boolean;
       catalogDigest: string;
       headVersion: string;
       epoch: string;
@@ -58,12 +60,18 @@ declare namespace Api {
       dataScope?: string;
       status?: string;
     };
-    type FieldSelections = { read: string[]; query: string[]; create?: string[]; update?: string[] };
+    type FieldSelections = {
+      read: string[];
+      query: string[];
+      create?: string[];
+      update?: string[];
+    };
     type ListPolicy = FieldSelections & {
       mode: 'restrict_selected' | 'allow_selected';
       sensitive?: FieldSelections;
     };
     type Document = Context & {
+      departmentDefaults?: boolean;
       listPolicy?: ListPolicy | null;
       listFields?: FieldSelections;
       copyFields?: FieldSelections | null;
@@ -71,6 +79,7 @@ declare namespace Api {
       actionMenuIds?: Partial<Record<keyof FieldSelections, string[]>>;
       listAccesses?: Pick<Rule, 'fieldId' | 'access'>[];
       sensitiveFields?: string[];
+      defaultMaskedRead?: string[];
       listActionGranted?: boolean;
       listRemainder?: Rule[];
       role: Role;
@@ -96,6 +105,7 @@ declare namespace Api {
       rolloutState: string;
     };
     type Draft = {
+      departmentDefaults?: boolean;
       catalogDigest: string;
       expectedVersion: string;
       expectedBindingVersion: string;
@@ -137,5 +147,45 @@ declare namespace Api {
       activeManifestDigest: string | null;
     };
     type RolePage = Context & { records: Role[]; nextCursor: string | null };
+    type FieldUse = { fieldId: string; access: Access };
+    type DefaultChange = FieldUse & {
+      objectId: string;
+      action: string | null;
+      before: string;
+      after: string;
+    };
+    type DefaultsRole = Role & {
+      optionalContacts: string[];
+      expandedCount: number;
+      narrowedCount: number;
+      changes: DefaultChange[];
+      activeAllowlists: {
+        objectId: string;
+        revisionId: string;
+        denied: FieldUse[];
+        omitted: FieldUse[];
+      }[];
+      pending: {
+        objectId: string;
+        beforeRevisionId: string | null;
+        afterRevisionId: string | null;
+        changes: DefaultChange[];
+      }[];
+    };
+    type ConfirmDefaults = {
+      expectedVersion: string;
+      expectedEpoch: string;
+      stamp: string;
+      review: string;
+      confirmed: true;
+      requestId: string;
+      reason: string;
+    };
+    type DefaultsPage = Context & {
+      review: string | null;
+      stamp: string;
+      records: DefaultsRole[];
+      nextCursor: string | null;
+    };
   }
 }

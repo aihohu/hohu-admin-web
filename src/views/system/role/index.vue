@@ -78,7 +78,29 @@ const searchParams: Api.SystemManage.RoleSearchParams = reactive({
   status: null
 });
 
-const roleRepair = useRolePolicyRepair({ identity: fieldPolicyIdentity, params: searchParams, repository: fieldPolicyRepository, fetchRoles: () => fetchGetRoleList(searchParams), canRepair: () => hasSuperAdminAuth('system:role:field-policy-view') });
+function clearUnavailableFilters() {
+  for (const key of ['roleName', 'roleCode', 'dataScope', 'status'] as const) {
+    if (!fieldAllowed(fieldPolicy.value?.query, key)) searchParams[key] = null;
+  }
+}
+
+watch(fieldPolicyIdentity, () => {
+  fieldPolicy.value = undefined;
+  clearUnavailableFilters();
+}, { flush: 'sync' });
+
+function fetchRoles() {
+  clearUnavailableFilters();
+  return fetchGetRoleList(searchParams);
+}
+
+const roleRepair = useRolePolicyRepair({
+  identity: fieldPolicyIdentity,
+  params: searchParams,
+  repository: fieldPolicyRepository,
+  fetchRoles,
+  canRepair: () => hasSuperAdminAuth('system:role:field-policy-view')
+});
 const repairMode = computed(() => Boolean(maintenance) || roleRepair.repairMode.value);
 async function maintenanceRoles(): Promise<Api.SystemManage.RoleList | null> {
   const identity = maintenance?.identity;
@@ -104,6 +126,7 @@ const { columns, columnChecks, data, loading, getData, getDataByPage, mobilePagi
   api: async () => maintenance ? { data: await maintenanceRoles() } : roleRepair.load(),
   transform: ({ data: page }) => {
     fieldPolicy.value = page?.fieldPolicy;
+    clearUnavailableFilters();
     return { data: page?.records ?? [], total: page?.total ?? 0, pageNum: page?.current ?? 1, pageSize: page?.size ?? 10 };
   },
   onPaginationParamsChange: params => {
@@ -304,6 +327,7 @@ async function onAgentMenuAuthClick(id: string) {
     <RoleSearch
       v-else-if="!fieldPolicyVisible"
       :model="searchParams"
+      :allowed-fields="fieldPolicy?.query"
       @update:model="Object.assign(searchParams, $event)"
       @search="getDataByPage"
     />

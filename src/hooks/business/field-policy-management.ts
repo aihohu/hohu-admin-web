@@ -208,6 +208,7 @@ export function useFieldPolicy(options: {
       expectedVersion: value.headVersion,
       expectedBindingVersion: value.bindingVersion,
       rules: rules.value,
+      ...(value.departmentDefaults ? { departmentDefaults: true } : {}),
       ...(listPolicy.value ? { listPolicy: listPolicy.value } : {})
     };
   }
@@ -307,6 +308,31 @@ export function useFieldPolicy(options: {
       })
     );
   }
+  async function confirmDefaults(stamp: string, review: string) {
+    const current = manifest.value;
+    if (
+      !current?.capabilities.activate ||
+      busy.value ||
+      dirty.value ||
+      reloadRequired.value ||
+      unknownRequest.value ||
+      !reason.value.trim() ||
+      !review ||
+      (current.functionFieldDefaults !== false && current.departmentContactDefaults !== false)
+    )
+      return false;
+    return mutate(requestId =>
+      repo.confirmDefaults({
+        expectedVersion: current.headVersion,
+        expectedEpoch: current.epoch,
+        stamp,
+        review,
+        confirmed: true,
+        reason: reason.value,
+        requestId
+      })
+    );
+  }
   async function transitionManifest(operation: 'ready' | 'activate') {
     const value = manifest.value;
     if (
@@ -377,6 +403,7 @@ export function useFieldPolicy(options: {
     readyManifest,
     activateManifest,
     freeze,
+    confirmDefaults,
     checkReceipt
   };
 }

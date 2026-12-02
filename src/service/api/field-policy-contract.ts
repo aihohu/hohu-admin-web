@@ -15,6 +15,14 @@ export function createFieldPolicyRepository(call: PolicyCall) {
   const objectPath = (roleId: string, objectId: string) =>
     `${root}/roles/${encodeURIComponent(roleId)}/objects/${encodeURIComponent(objectId)}`;
   return {
+    previewDefaults: (cursor = '0', stamp?: string, signal?: AbortSignal, review?: string) =>
+      call<Api.FieldManagement.DefaultsPage>(
+        `${root}/defaults/preview?cursor=${encodeURIComponent(cursor)}${stamp ? `&stamp=${encodeURIComponent(stamp)}` : ''}${review ? `&review=${encodeURIComponent(review)}` : ''}`,
+        undefined,
+        signal
+      ),
+    confirmDefaults: (data: Api.FieldManagement.ConfirmDefaults) =>
+      call<Api.FieldManagement.Receipt>(`${root}/defaults/confirm`, data),
     catalog: (cursor = '0', signal?: AbortSignal) =>
       call<Api.FieldManagement.Catalog>(`${root}/catalog?cursor=${encodeURIComponent(cursor)}`, undefined, signal),
     roles: (cursor = '0', signal?: AbortSignal) =>
