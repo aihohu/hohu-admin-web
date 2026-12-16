@@ -3,10 +3,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { computed, defineComponent, ref } from 'vue';
 
 const routeHarness = vi.hoisted(() => ({ query: {} as Record<string, unknown> }));
+const directory = vi.hoisted(() => ({
+  load: undefined as (() => Promise<unknown>) | undefined,
+  roles: vi.fn()
+}));
+
+vi.mock('../modules/field-policy-drawer.vue', () => ({ default: { template: '<div />' } }));
 
 vi.mock('vue-router', () => ({
+  onBeforeRouteLeave: vi.fn(),
   useRoute: () => ({ query: routeHarness.query })
 }));
+vi.mock('@/service/api/field-policy', () => ({ fieldPolicyRepository: { roles: directory.roles } }));
+vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ userInfo: { userId: '101' }, token: 'test-token' }) }));
 
 vi.mock('@sa/hooks', () => ({
   useBoolean: () => ({ bool: ref(false), setTrue: vi.fn() })
@@ -46,15 +55,36 @@ vi.mock('@/hooks/common/table', async importOriginal => {
   const original = await importOriginal<typeof import('@/hooks/common/table')>();
   return {
     ...original,
-    useNaivePaginatedTable: (options: { columns: () => NaiveUI.TableColumn<Api.SystemManage.RoleSummary>[] }) => ({
-      columns: ref(options.columns()),
-      columnChecks: ref([]),
-      data: ref([]),
-      loading: ref(false),
-      getData: vi.fn(),
-      getDataByPage: vi.fn(),
-      mobilePagination: computed(() => ({}))
-    }),
+    useNaivePaginatedTable: (options: {
+      api: () => Promise<unknown>;
+      columns: () => NaiveUI.TableColumn<Api.SystemManage.RoleSummary>[];
+      transform: (response: unknown) => unknown;
+    }) => {
+      directory.load = options.api;
+      options.transform({
+        error: null,
+        data: {
+          records: [],
+          total: 0,
+          current: 1,
+          size: 10,
+          fieldPolicy: {
+            read: ['role_name', 'role_code', 'data_scope', 'status'],
+            query: ['role_code', 'status'],
+            canCreate: true
+          }
+        }
+      });
+      return {
+        columns: ref(options.columns()),
+        columnChecks: ref([]),
+        data: ref([]),
+        loading: ref(false),
+        getData: vi.fn(),
+        getDataByPage: vi.fn(),
+        mobilePagination: computed(() => ({}))
+      };
+    },
     useTableOperate: () => ({
       drawerVisible: ref(false),
       operateType: ref('add'),
@@ -91,9 +121,11 @@ const TableHeaderOperationStub = defineComponent({
 });
 
 import RoleList from '../index.vue';
+import RoleSearch from '../modules/role-search.vue';
 
 describe('role list data scope', () => {
   beforeEach(() => {
+    directory.roles.mockReset();
     authState.permissions.clear();
     authState.superAdmin = false;
     routeHarness.query = {};
@@ -116,6 +148,7 @@ describe('role list data scope', () => {
     });
     await flushPromises();
 
+    expect(wrapper.getComponent(RoleSearch).props('allowedFields')).toEqual(['role_code', 'status']);
     const columns = wrapper
       .findComponent(NDataTableStub)
       .props('columns') as NaiveUI.TableColumn<Api.SystemManage.RoleSummary>[];
@@ -168,6 +201,51 @@ describe('role list data scope', () => {
     expect((rendered as unknown as { children: { default: () => string[] } }).children.default()).toEqual([
       'page.system.role.dataScope.custom'
     ]);
+  });
+
+  it.each([
+    { operator: 'ordinary editor', superAdmin: false, permission: 'system:role:field-policy-edit' },
+    { operator: 'existing privileged viewer', superAdmin: true, permission: 'system:role:field-policy-view' }
+  ])('opens the selected role from the list for the $operator', async ({ superAdmin, permission }) => {
+    authState.superAdmin = superAdmin;
+    authState.permissions.add(permission);
+    directory.roles.mockResolvedValue({ records: [{ roleId: '601' }], nextCursor: null });
+    const row = { roleId: '601', roleCode: 'SALES', delegable: true } as Api.SystemManage.RoleSummary;
+    const wrapper = mount(RoleList, {
+      global: {
+        stubs: {
+          RoleSearch: true,
+          NCard: { template: '<div><slot /></div>' },
+          TableHeaderOperation: true,
+          NDataTable: defineComponent({
+            props: { columns: { type: Array<NaiveUI.TableColumn<Api.SystemManage.RoleSummary>>, required: true } },
+            setup(props) {
+              return () => {
+                const column = props.columns.find(item => 'key' in item && item.key === 'operate');
+                return column && 'render' in column ? column.render?.(row, 0) : null;
+              };
+            }
+          }),
+          NButton: { template: '<button><slot /></button>' },
+          RoleOperateDrawer: true,
+          MenuAuthModal: true,
+          AiAgentAuthModal: true,
+          FieldPolicyDrawer: {
+            props: ['visible', 'roleId'],
+            template: '<output v-if="visible" data-testid="selected-role">{{ roleId }}</output>'
+          }
+        }
+      }
+    });
+    const { fetchGetRoleList } = await import('@/service/api');
+    const ordinaryCalls = vi.mocked(fetchGetRoleList).mock.calls.length;
+    await expect(directory.load!()).resolves.toMatchObject({ data: { records: [{ roleId: '601' }] } });
+    expect(directory.roles).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(fetchGetRoleList).mock.calls).toHaveLength(ordinaryCalls);
+    const open = wrapper.findAll('button').find(button => button.text() === 'fieldPolicy.rolePermissions');
+    expect(open, 'the role configuration action must be available').toBeDefined();
+    await open!.trigger('click');
+    expect(wrapper.get('[data-testid="selected-role"]').text()).toBe(row.roleId);
   });
 
   it('hides single and batch delete controls from non-super administrators', async () => {
