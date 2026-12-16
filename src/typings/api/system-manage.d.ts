@@ -785,7 +785,7 @@ declare namespace Api {
     /** login log list */
     type LoginLogList = Common.PaginatingQueryRecord<LoginLog> & { fieldPolicy: Common.DeliveryCapabilities };
 
-    type DataScopeDemoCreateParams = { title: string; content: string | null; status: Common.EnableStatus };
+    type DataScopeDemoCreateParams = { title: string; content?: string | null; status: Common.EnableStatus };
     type DataScopeDemo = Partial<DataScopeDemoCreateParams> & {
       demoId: string;
       deptId?: string;

@@ -99,7 +99,12 @@ async function handleSubmit() {
         editablePayload(model.value, props.rowData, allowed.value, false, touched.value)
       );
     } else {
-      res = await fetchCreateDataScopeDemo(model.value);
+      const { title: recordTitle, status, content } = model.value;
+      res = await fetchCreateDataScopeDemo({
+        title: recordTitle,
+        status,
+        ...(canEdit('content') ? { content } : {})
+      });
     }
     const { error, response } = res;
     if (!error) {

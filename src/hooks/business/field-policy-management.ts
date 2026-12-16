@@ -2,18 +2,32 @@ import { computed, onScopeDispose, shallowRef, watch } from 'vue';
 import type { Ref } from 'vue';
 import { FieldPolicyError } from '@/service/api/field-policy-contract';
 import type { FieldPolicyRepository } from '@/service/api/field-policy-contract';
-import { fingerprint, ruleKey } from './field-policy-rules';
+import { fingerprint, ruleKey, selectionUse } from './field-policy-rules';
+
+function sameVersion(a: Api.FieldManagement.Context, b: Api.FieldManagement.Context) {
+  return (
+    a.tenantId === b.tenantId &&
+    a.catalogDigest === b.catalogDigest &&
+    a.headVersion === b.headVersion &&
+    a.epoch === b.epoch
+  );
+}
+
+type RoleEdit = { document: Api.FieldManagement.Document; data: Api.FieldManagement.Draft };
+type Review = RoleEdit & { proof: Api.FieldManagement.Preview };
 
 export function useFieldPolicy(options: {
   roleId: Ref<string>;
   identity: Ref<string>;
   repository: FieldPolicyRepository;
+  maintenance: boolean;
 }) {
   const { repository: repo } = options;
   const document = shallowRef<Api.FieldManagement.Document | null>(null);
   const catalog = shallowRef<Api.FieldManagement.Catalog | null>(null);
   const manifest = shallowRef<Api.FieldManagement.Manifest | null>(null);
   const objectId = shallowRef('');
+  const pendingObjectId = shallowRef('');
   const rules = shallowRef<Api.FieldManagement.Rule[]>([]);
   const listPolicy = shallowRef<Api.FieldManagement.ListPolicy | null>(null);
   const reason = shallowRef('');
@@ -29,16 +43,27 @@ export function useFieldPolicy(options: {
   let expiry: ReturnType<typeof setTimeout> | undefined;
   let readyTimer: ReturnType<typeof setTimeout> | undefined;
   const readyExpired = shallowRef(true);
-  const dirty = computed(() =>
+  const stored = shallowRef<RoleEdit[]>([]);
+  const reviews = shallowRef<Review[]>([]);
+  const currentDirty = computed(() =>
     Boolean(
       document.value &&
       (fingerprint(rules.value) !== fingerprint(document.value.rules) ||
         JSON.stringify(listPolicy.value) !== JSON.stringify(document.value.listPolicy ?? null))
     )
   );
+  // Only modified objects survive navigation. A fresh read must still agree with
+  // their tenant, role, head, epoch and binding before an edit can be restored.
+  const changes = computed<RoleEdit[]>(() => {
+    const entries = stored.value.filter(edit => edit.document.objectId !== objectId.value);
+    if (currentDirty.value && document.value) entries.push({ document: document.value, data: draft() });
+    return entries;
+  });
+  const dirty = computed(() => changes.value.length > 0);
   const editable = computed(() =>
     Boolean(
       document.value?.capabilities.edit &&
+      (options.maintenance || document.value.saveEffective === true) &&
       catalog.value?.complete &&
       !busy.value &&
       !reloadRequired.value &&
@@ -73,14 +98,21 @@ export function useFieldPolicy(options: {
   );
 
   function clearPreview() {
+    reviews.value = [];
     previewResult.value = null;
     manifestPreview.value = null;
     clearTimeout(expiry);
   }
-  function reset() {
+  function invalidateRequest() {
     generation++;
     abort.abort();
     abort = new AbortController();
+  }
+  function reset() {
+    invalidateRequest();
+    pendingObjectId.value = '';
+    stored.value = [];
+    objectId.value = '';
     document.value = null;
     catalog.value = null;
     manifest.value = null;
@@ -111,79 +143,133 @@ export function useFieldPolicy(options: {
     else reloadRequired.value = true;
   }
 
-  async function load(selected = objectId.value || 'system.user') {
-    if (!options.roleId.value || !options.identity.value || unknownRequest.value) return;
-    reset();
+  async function readCatalog(signal: AbortSignal) {
+    let page = await repo.catalog('0', signal);
+    const objects = [...page.objects];
+    let count = 1;
+    while (page.nextCursor) {
+      signal.throwIfAborted();
+      if (++count > 64) throw new FieldPolicyError('FIELD_POLICY_CATALOG_CONFLICT', 409);
+      const next = await repo.catalog(page.nextCursor, signal);
+      if (!sameVersion(page, next) || next.actionCatalogDigest !== page.actionCatalogDigest)
+        throw new FieldPolicyError('FIELD_POLICY_CATALOG_CONFLICT', 409);
+      page = next;
+      objects.push(...next.objects);
+    }
+    if (!page.complete || !objects.length) throw new FieldPolicyError('FIELD_POLICY_UNAVAILABLE', 503);
+    return { ...page, objects };
+  }
+
+  async function load(
+    selected = objectId.value || 'system.user',
+    continuedReason = '',
+    mode: 'reset' | 'navigate' | 'saved' = 'reset'
+  ) {
+    if (!options.roleId.value || !options.identity.value || unknownRequest.value) return false;
+    const cached = mode === 'navigate' ? catalog.value : null;
+    if (cached || mode === 'saved') {
+      invalidateRequest();
+      clearPreview();
+      if (cached) pendingObjectId.value = selected;
+    } else {
+      reset();
+    }
     const current = generation;
+    const signal = abort.signal;
     const role = options.roleId.value;
     busy.value = true;
     try {
-      let page = await repo.catalog('0', abort.signal);
-      const objects = [...page.objects];
-      let count = 1;
-      while (page.nextCursor) {
-        if (current !== generation) return;
-        if (++count > 64) throw new FieldPolicyError('FIELD_POLICY_CATALOG_CONFLICT', 409);
-        const next = await repo.catalog(page.nextCursor, abort.signal);
-        if (
-          next.catalogDigest !== page.catalogDigest ||
-          next.tenantId !== page.tenantId ||
-          next.headVersion !== page.headVersion
-        )
-          throw new FieldPolicyError('FIELD_POLICY_CATALOG_CONFLICT', 409);
-        page = next;
-        objects.push(...page.objects);
-      }
-      if (current !== generation) return;
-      if (!page.complete || !objects.length) throw new FieldPolicyError('FIELD_POLICY_UNAVAILABLE', 503);
-      objectId.value = objects.some(o => o.objectId === selected) ? selected : objects[0].objectId;
-      const value = await repo.object(role, objectId.value, abort.signal);
-      const state = await repo.manifest(abort.signal);
-      if (current !== generation) return;
-      if (
-        value.catalogDigest !== page.catalogDigest ||
-        value.headVersion !== page.headVersion ||
-        value.epoch !== page.epoch ||
-        state.tenantId !== value.tenantId ||
-        state.catalogDigest !== value.catalogDigest ||
-        state.epoch !== value.epoch ||
-        state.headVersion !== value.headVersion ||
-        value.tenantId !== page.tenantId
-      )
+      let page = cached ?? (await readCatalog(signal));
+      if (current !== generation) return false;
+      const target = page.objects.some(o => o.objectId === selected) ? selected : page.objects[0].objectId;
+      const value = await repo.object(role, target, signal);
+      if (current !== generation) return false;
+      if (value.role.roleId !== role || value.objectId !== target || value.tenantId !== page.tenantId)
         throw new FieldPolicyError('FIELD_POLICY_VERSION_CONFLICT', 409);
-      catalog.value = { ...page, objects };
+      const pending = cached && !options.maintenance ? changes.value : [];
+      const restore = pending.find(edit => edit.document.objectId === target);
+      if (
+        pending.length &&
+        (!sameVersion(page, value) ||
+          !value.saveEffective ||
+          !value.capabilities.edit ||
+          (restore && restore.document.bindingVersion !== value.bindingVersion))
+      ) {
+        throw new FieldPolicyError('FIELD_POLICY_VERSION_CONFLICT', 409);
+      }
+      if (cached && !sameVersion(page, value)) page = await readCatalog(signal);
+      if (current !== generation) return false;
+      if (!sameVersion(page, value) || !page.objects.some(o => o.objectId === target))
+        throw new FieldPolicyError('FIELD_POLICY_VERSION_CONFLICT', 409);
+
+      let state = cached ? manifest.value : null;
+      if (!options.maintenance || value.tenantManagement === false) state = null;
+      else if (
+        !state ||
+        !sameVersion(state, value) ||
+        state.candidateManifestDigest !== value.candidateManifestDigest ||
+        state.activeManifestDigest !== value.activeManifestDigest ||
+        document.value?.capabilities.activate !== value.capabilities.activate
+      )
+        state = await repo.manifest(signal);
+      if (current !== generation) return false;
+      if (state && !sameVersion(state, value)) throw new FieldPolicyError('FIELD_POLICY_VERSION_CONFLICT', 409);
+
+      stored.value = pending.filter(edit => edit.document.objectId !== target);
+      catalog.value = page;
+      objectId.value = target;
       document.value = value;
-      rules.value = structuredClone(value.rules);
-      listPolicy.value = structuredClone(value.listPolicy ?? null);
+      rules.value = structuredClone(restore?.data.rules ?? value.rules);
+      listPolicy.value = structuredClone(restore?.data.listPolicy ?? value.listPolicy ?? null);
       manifest.value = state;
-      const remaining = state.readyUntil ? Date.parse(state.readyUntil) - Date.now() : 0;
+      history.value = [];
+      reason.value = continuedReason;
+      clearTimeout(readyTimer);
+      const remaining = state?.readyUntil ? Date.parse(state.readyUntil) - Date.now() : 0;
       readyExpired.value = !Number.isFinite(remaining) || remaining <= 0;
       if (!readyExpired.value)
         readyTimer = setTimeout(() => {
           if (current === generation) readyExpired.value = true;
         }, remaining);
+      return true;
     } catch (error) {
-      if (current === generation) reject(error);
+      if (current === generation) {
+        if (!cached || options.maintenance || !dirty.value) reset();
+        reject(error);
+      }
+      return false;
     } finally {
-      if (current === generation) busy.value = false;
+      if (current === generation) {
+        pendingObjectId.value = '';
+        busy.value = false;
+      }
     }
   }
 
+  function selectObject(target: string) {
+    if (
+      reloadRequired.value ||
+      (busy.value && !pendingObjectId.value) ||
+      !catalog.value?.objects.some(item => item.objectId === target)
+    )
+      return false;
+    if (!pendingObjectId.value && target === objectId.value) return true;
+    return load(target, '', 'navigate');
+  }
+
   function setListPolicy(value: Api.FieldManagement.ListPolicy) {
-    if (!editable.value || objectId.value !== 'system.user') return;
-    {
-      const owned = new Set(
-        document.value?.listAccesses
-          ?.filter(rule => {
-            const purpose = rule.access.purpose.split('.')[1] as keyof Api.FieldManagement.FieldSelections;
-            return value[purpose] !== undefined && listPolicy.value?.[purpose] === undefined;
-          })
-          .map(ruleKey)
-      );
-      if (owned.size) {
-        rules.value = rules.value.filter(rule => !owned.has(ruleKey(rule)));
-        history.value = [];
-      }
+    if (!editable.value || !document.value?.listFields || document.value.objectId !== objectId.value) return;
+    const owned = new Set(
+      document.value?.listAccesses
+        ?.filter(rule => {
+          const purpose = selectionUse(rule.access);
+          return value[purpose] !== undefined && listPolicy.value?.[purpose] === undefined;
+        })
+        .map(ruleKey)
+    );
+    if (owned.size) {
+      rules.value = rules.value.filter(rule => !owned.has(ruleKey(rule)));
+      history.value = [];
     }
     listPolicy.value = structuredClone(value);
     clearPreview();
@@ -193,6 +279,16 @@ export function useFieldPolicy(options: {
     if (!editable.value || fingerprint(value) === fingerprint(rules.value)) return;
     history.value = [...history.value.slice(-9), rules.value];
     rules.value = structuredClone(value);
+    clearPreview();
+  }
+  function discardChanges() {
+    const value = document.value;
+    if (!editable.value || !value) return;
+    stored.value = [];
+    rules.value = structuredClone(value.rules);
+    listPolicy.value = structuredClone(value.listPolicy ?? null);
+    reason.value = '';
+    history.value = [];
     clearPreview();
   }
   function undo() {
@@ -219,6 +315,7 @@ export function useFieldPolicy(options: {
     try {
       const result = await repo.preview(options.roleId.value, objectId.value, draft(), abort.signal);
       if (current !== generation) return;
+      clearPreview();
       previewResult.value = result;
       expiry = setTimeout(clearPreview, Math.max(0, Date.parse(result.expiresAt) - Date.now()));
     } catch (error) {
@@ -234,8 +331,9 @@ export function useFieldPolicy(options: {
     try {
       await action(requestId);
       if (current !== generation) return false;
-      await load();
-      return true;
+      // Keep the same editor and menu mounted during a direct save. Read a fresh
+      // catalog and document before allowing another edit.
+      return await load(objectId.value, reason.value, options.maintenance ? 'reset' : 'saved');
     } catch (error) {
       if (current === generation) reject(error, requestId);
       return false;
@@ -243,7 +341,63 @@ export function useFieldPolicy(options: {
       if (current === generation) busy.value = false;
     }
   }
+  async function reviewEffective() {
+    if (options.maintenance || !editable.value || !dirty.value) return false;
+    const current = generation;
+    const role = options.roleId.value;
+    const signal = abort.signal;
+    const now = Date.now();
+    if (reviews.value.length && reviews.value.every(item => Date.parse(item.proof.expiresAt) > now)) return true;
+    busy.value = true;
+    try {
+      const entries: Review[] = [];
+      for (const edit of changes.value) {
+        const proof = await repo.preview(role, edit.document.objectId, edit.data, signal);
+        if (current !== generation) return false;
+        if (!proof?.previewDigest || !(Date.parse(proof.expiresAt) > Date.now()))
+          throw new FieldPolicyError('FIELD_POLICY_VERSION_CONFLICT', 409);
+        entries.push({ ...edit, proof });
+      }
+      reviews.value = entries;
+      return true;
+    } catch (error) {
+      if (current === generation) reject(error);
+      return false;
+    } finally {
+      if (current === generation) busy.value = false;
+    }
+  }
+
+  async function saveEffective(summary: string, menu?: Api.FieldManagement.MenuSelection) {
+    const current = generation;
+    if (!(await reviewEffective()) || current !== generation || !editable.value || !reviews.value.length) return false;
+    const role = options.roleId.value;
+    const edits = reviews.value.map(({ document: source, data, proof }) => ({
+      ...data,
+      objectId: source.objectId,
+      previewDigest: proof.previewDigest
+    }));
+    if (reviews.value.some(({ proof }) => !(Date.parse(proof.expiresAt) > Date.now()))) {
+      clearPreview();
+      return false;
+    }
+    if (!menu && edits.length === 1) {
+      const { objectId: target, ...body } = edits[0];
+      return mutate(requestId => repo.publish(role, target, { ...body, reason: summary, requestId }));
+    }
+    const expectedEpoch = document.value!.epoch;
+    return mutate(requestId =>
+      repo.savePermissions(role, {
+        changes: edits,
+        expectedEpoch,
+        requestId,
+        reason: summary,
+        ...(menu ? { menu } : {})
+      })
+    );
+  }
   async function publish() {
+    if (!options.maintenance) return false;
     const value = previewResult.value;
     if (!canPublish.value || !value || Date.parse(value.expiresAt) <= Date.now()) {
       clearPreview();
@@ -267,7 +421,10 @@ export function useFieldPolicy(options: {
         expectedVersion: manifest.value.headVersion,
         catalogDigest: manifest.value.catalogDigest
       });
-      if (current === generation) manifestPreview.value = result;
+      if (current !== generation) return;
+      clearPreview();
+      manifestPreview.value = result;
+      expiry = setTimeout(clearPreview, Math.max(0, Date.parse(result.expiresAt) - Date.now()));
     } catch (error) {
       if (current === generation) reject(error);
     } finally {
@@ -318,7 +475,9 @@ export function useFieldPolicy(options: {
       unknownRequest.value ||
       !reason.value.trim() ||
       !review ||
-      (current.functionFieldDefaults !== false && current.departmentContactDefaults !== false)
+      (current.functionFieldDefaults !== false &&
+        current.departmentContactDefaults !== false &&
+        current.roleFieldSaveEnabled !== false)
     )
       return false;
     return mutate(requestId =>
@@ -328,6 +487,7 @@ export function useFieldPolicy(options: {
         stamp,
         review,
         confirmed: true,
+        ...(current.roleFieldSaveEnabled === false ? { confirmEffectiveSave: true } : {}),
         reason: reason.value,
         requestId
       })
@@ -376,6 +536,8 @@ export function useFieldPolicy(options: {
     catalog,
     manifest,
     objectId,
+    pendingObjectId,
+    selectObject,
     rules,
     reason,
     busy,
@@ -387,16 +549,22 @@ export function useFieldPolicy(options: {
     manifestPreview,
     errorCode,
     history,
+    changes,
+    reviews,
+    reviewEffective,
     canPublish,
     canReady,
     canActivate,
+    readyExpired,
     reset,
     load,
     setRules,
     listPolicy,
     setListPolicy,
+    discardChanges,
     undo,
     preview,
+    saveEffective,
     publish,
     reviewManifest,
     buildManifest,
