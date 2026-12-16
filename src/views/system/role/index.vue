@@ -32,7 +32,8 @@ const repository = maintenance?.repository ?? fieldPolicyRepository;
 const fieldPolicyIdentity = computed(() => maintenance ? maintenance.identity : authStore.userInfo.userId + ':' + authStore.token);
 const { hasAuth, hasSuperAdminAuth } = useAuth();
 const route = useRoute();
-const canConfigureFields = computed(() => maintenance ? Boolean(maintenance.identity) : hasSuperAdminAuth('system:role:field-policy-view'));
+const canConfigureFields = computed(() => maintenance ? Boolean(maintenance.identity) :
+  hasAuth('system:role:field-policy-edit', false) || hasAuth('system:role:field-policy-view', false));
 const selectedDelegable = shallowRef(false);
 const { bool: menuAuthVisible, setTrue: openMenuAuthModal } = useBoolean();
 const { bool: aiAgentAuthVisible, setTrue: openAiAgentAuthModal } = useBoolean();
@@ -101,15 +102,16 @@ const roleRepair = useRolePolicyRepair({
   params: searchParams,
   repository: fieldPolicyRepository,
   fetchRoles,
-  canRepair: () => hasSuperAdminAuth('system:role:field-policy-view')
+  canRepair: () => canConfigureFields.value
 });
-const repairMode = computed(() => Boolean(maintenance) || roleRepair.repairMode.value);
-async function maintenanceRoles(): Promise<Api.SystemManage.RoleList | null> {
-  const identity = maintenance?.identity;
+const useFieldDirectory = computed(() => Boolean(maintenance) || (canConfigureFields.value && !hasAuth('system:role:list')));
+const repairMode = computed(() => useFieldDirectory.value || roleRepair.repairMode.value);
+async function fieldDirectoryRoles(): Promise<Api.SystemManage.RoleList | null> {
+  const identity = fieldPolicyIdentity.value;
   if (!identity) return null;
   try {
-    const records = await loadRolePolicyAnchors(repository, undefined, true);
-    if (identity !== maintenance?.identity) return null;
+    const records = await loadRolePolicyAnchors(repository, undefined, Boolean(maintenance));
+    if (identity !== fieldPolicyIdentity.value || !useFieldDirectory.value) return null;
     const current = searchParams.current ?? 1;
     const size = searchParams.size ?? 10;
     return {
@@ -120,12 +122,12 @@ async function maintenanceRoles(): Promise<Api.SystemManage.RoleList | null> {
       fieldPolicy: { read: [], query: [], create: [], update: [], canCreate: false }
     };
   } catch {
-    if (identity === maintenance?.identity) window.$message?.error($t('fieldPolicy.prepareUnavailable'));
+    if (identity === fieldPolicyIdentity.value) window.$message?.error($t('fieldPolicy.prepareUnavailable'));
     return null;
   }
 }
 const { columns, columnChecks, data, loading, getData, getDataByPage, mobilePagination } = useNaivePaginatedTable({
-  api: async () => maintenance ? { data: await maintenanceRoles() } : roleRepair.load(),
+  api: async () => useFieldDirectory.value ? { data: await fieldDirectoryRoles() } : roleRepair.load(),
   transform: ({ data: page }) => {
     fieldPolicy.value = page?.fieldPolicy;
     clearUnavailableFilters();
@@ -204,7 +206,7 @@ const { columns, columnChecks, data, loading, getData, getDataByPage, mobilePagi
               {$t('page.system.role.menuAuth')}
             </NButton>
           )}
-          {canConfigureFields.value && (
+          {canConfigureFields.value && (row.delegable || repairMode.value || hasSuperAdminAuth('system:role:field-policy-view')) && (
             <NButton type="info" ghost size="small" onClick={() => { fieldPolicyRoleId.value = row.roleId; selectedDelegable.value = Boolean(row.delegable); fieldPolicyVisible.value = true; }}>
               {$t('fieldPolicy.rolePermissions')}
             </NButton>
@@ -364,7 +366,9 @@ async function onAgentMenuAuthClick(id: string) {
           @refresh="getData"
         />
       </template>
-      <NAlert v-if="repairMode" type="info" class="mb-12px">{{ $t('fieldPolicy.roleRepairHint') }}</NAlert>
+      <NAlert v-if="repairMode" type="info" class="mb-12px">
+        {{ $t(useFieldDirectory && !maintenance ? 'fieldPolicy.roleDirectoryHint' : 'fieldPolicy.roleRepairHint') }}
+      </NAlert>
       <NDataTable
         v-model:checked-row-keys="checkedRowKeys"
         :columns="visibleColumns"
@@ -387,13 +391,19 @@ async function onAgentMenuAuthClick(id: string) {
       />
     </NCard>
 
-    <MenuAuthModal v-model:visible="menuAuthVisible" :role-id="currentRoleId" />
+    <MenuAuthModal
+      :key="fieldPolicyIdentity"
+      v-model:visible="menuAuthVisible"
+      :role-id="currentRoleId"
+      @saved="id => fieldPolicyDrawer?.refreshRole(id)"
+    />
     <FieldPolicyDrawer
       ref="fieldPolicyDrawer"
       v-model:visible="fieldPolicyVisible"
       :role-id="fieldPolicyRoleId"
       :identity="fieldPolicyIdentity"
       :repository="repository"
+      :maintenance="Boolean(maintenance)"
       :can-menu="selectedDelegable && !repairMode && hasAuth('system:role:menu-auth')"
       :can-edit-role="!repairMode && hasAuth('system:role:edit')"
       @navigate="

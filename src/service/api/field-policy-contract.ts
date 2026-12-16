@@ -31,6 +31,8 @@ export function createFieldPolicyRepository(call: PolicyCall) {
       call<Api.FieldManagement.Document>(objectPath(roleId, objectId), undefined, signal),
     preview: (roleId: string, objectId: string, data: Api.FieldManagement.Draft, signal?: AbortSignal) =>
       call<Api.FieldManagement.Preview>(`${objectPath(roleId, objectId)}/preview`, data, signal),
+    savePermissions: (roleId: string, data: Api.FieldManagement.RolePermissions) =>
+      call<Api.FieldManagement.Receipt>(`${root}/roles/${encodeURIComponent(roleId)}/permissions`, data),
     publish: (roleId: string, objectId: string, data: Api.FieldManagement.Draft & Api.FieldManagement.Mutation) =>
       call<Api.FieldManagement.Receipt>(`${objectPath(roleId, objectId)}/revisions`, data),
     manifest: (signal?: AbortSignal) =>

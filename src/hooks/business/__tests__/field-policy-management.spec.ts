@@ -24,10 +24,12 @@ function repository() {
     object: vi.fn().mockResolvedValue({
       ...context,
       objectId: 'system.user',
+      listFields: { read: ['nickname'], query: [] },
       role: { roleId: '201' },
       bindingVersion: '0',
       rules: []
     }),
+    savePermissions: vi.fn(),
     manifest: vi.fn().mockResolvedValue({
       ...context,
       items: [],
@@ -57,11 +59,95 @@ function setup(repo = repository()) {
   const scope = effectScope();
   const role = shallowRef('201');
   const identity = shallowRef('tenant0/actor101');
-  const model = scope.run(() => useFieldPolicy({ roleId: role, identity, repository: repo }))!;
+  const model = scope.run(() => useFieldPolicy({ roleId: role, identity, repository: repo, maintenance: true }))!;
   return { model, repo, scope, role, identity };
 }
 
 describe('real policy management draft lifecycle', () => {
+  it('discards the local policy and signed preview without writing or reloading', async () => {
+    const { model, repo, scope } = setup();
+    await model.load();
+    model.setListPolicy({ mode: 'allow_selected', read: ['nickname'], query: [] });
+    model.reason.value = 'review';
+    await model.preview();
+    expect(model.previewResult.value).toBeTruthy();
+    model.discardChanges();
+    expect(model.dirty.value).toBe(false);
+    expect(model.listPolicy.value).toBeNull();
+    expect(model.previewResult.value).toBeNull();
+    expect(model.reason.value).toBe('');
+    expect(repo.publish).not.toHaveBeenCalled();
+    expect(repo.object).toHaveBeenCalledTimes(1);
+    scope.stop();
+  });
+
+  it('edits a registered object by its returned purpose capability', async () => {
+    const repo = repository();
+    const id = 'inventory.product';
+    repo.catalog.mockResolvedValue({
+      ...context,
+      complete: true,
+      nextCursor: null,
+      objects: [{ objectId: id, fields: [] }]
+    });
+    repo.object.mockResolvedValue({
+      ...context,
+      objectId: id,
+      role: { roleId: '201' },
+      bindingVersion: '0',
+      rules: [],
+      listFields: { read: ['cost'], query: [] }
+    });
+    const { model, scope } = setup(repo);
+    await model.load(id);
+    const policy = { mode: 'allow_selected' as const, read: ['cost'], query: [] };
+    model.setListPolicy(policy);
+    await model.preview();
+    expect(repo.preview).toHaveBeenCalledWith(
+      '201',
+      id,
+      expect.objectContaining({ listPolicy: policy }),
+      expect.anything()
+    );
+    scope.stop();
+  });
+  it('restores the raw rules on cancel and only replaces exact accesses for the adopted purpose', async () => {
+    const repo = repository();
+    const selected = {
+      fieldId: 'nickname',
+      access: { operation: 'export', purpose: 'export', use: '' },
+      effect: 'deny',
+      level: 'plain',
+      maskId: null
+    } as Api.FieldManagement.Rule;
+    const kept = { ...selected, access: { ...selected.access, use: 'other' } };
+    const base = { mode: 'restrict_selected' as const, read: [], query: [] };
+    repo.object.mockResolvedValue({
+      ...context,
+      objectId: 'system.user',
+      role: { roleId: '201' },
+      bindingVersion: '2',
+      listFields: { read: ['nickname'], query: [], export: ['nickname'] },
+      listPolicy: base,
+      listAccesses: [selected],
+      rules: [selected, kept]
+    });
+    const { model, scope } = setup(repo);
+    await model.load();
+    model.setListPolicy({ ...base, export: [] });
+    await model.preview();
+    expect(repo.preview).toHaveBeenCalledWith(
+      '201',
+      'system.user',
+      expect.objectContaining({ rules: [kept], listPolicy: { ...base, export: [] } }),
+      expect.anything()
+    );
+    model.discardChanges();
+    expect(model.rules.value).toEqual([selected, kept]);
+    expect(model.listPolicy.value).toEqual(base);
+    expect(repo.publish).not.toHaveBeenCalled();
+    scope.stop();
+  });
   it('binds the chosen list mode to the same draft, preview and role identity', async () => {
     const { model, repo, scope, role } = setup();
     await model.load();
@@ -209,6 +295,66 @@ describe('real policy management draft lifecycle', () => {
     expect(model.manifest.value?.canActivate).toBe(false);
     scope.stop();
   });
+  it('rechecks the directory and manifest when a target response advances the epoch', async () => {
+    const { model, repo, scope } = setup();
+    const page = {
+      ...context,
+      complete: true,
+      nextCursor: null,
+      objects: ['system.user', 'system.dept'].map(objectId => ({ objectId, fields: [] }))
+    };
+    repo.catalog.mockResolvedValue(page);
+    await model.load();
+    await model.preview();
+    model.reason.value = 'old preview';
+    repo.object.mockResolvedValue({
+      ...context,
+      epoch: '2',
+      objectId: 'system.dept',
+      role: { roleId: '201' },
+      rules: []
+    });
+    repo.catalog.mockResolvedValue({ ...page, epoch: '2' });
+    repo.manifest.mockResolvedValue({ ...context, epoch: '2', items: [] });
+    await model.selectObject('system.dept');
+    expect(model.document.value?.objectId).toBe('system.dept');
+    expect(model.catalog.value?.epoch).toBe('2');
+    expect(repo.catalog).toHaveBeenCalledTimes(2);
+    expect(repo.manifest).toHaveBeenCalledTimes(2);
+    expect(model.previewResult.value).toBeNull();
+    expect(model.reason.value).toBe('');
+    scope.stop();
+  });
+
+  it.each([{ tenantId: '71' }, { role: { roleId: '202' } }, { objectId: 'system.user' }])(
+    'rejects a mismatched switch response and drops stale previews (%o)',
+    async mismatch => {
+      const { model, repo, scope } = setup();
+      repo.catalog.mockResolvedValue({
+        ...context,
+        complete: true,
+        objects: ['system.user', 'system.dept'].map(objectId => ({ objectId, fields: [] }))
+      });
+      await model.load();
+      await model.preview();
+      model.reason.value = 'old';
+      repo.object.mockResolvedValue({
+        ...context,
+        role: { roleId: '201' },
+        objectId: 'system.dept',
+        rules: [],
+        ...mismatch
+      });
+      await model.selectObject('system.dept');
+      expect(model.reloadRequired.value).toBe(true);
+      expect(model.editable.value).toBe(false);
+      expect(model.previewResult.value).toBeNull();
+      expect(model.canPublish.value).toBe(false);
+      await model.publish();
+      expect(repo.publish).not.toHaveBeenCalled();
+      scope.stop();
+    }
+  );
   it('rejects a manifest returned for another tenant', async () => {
     const { model, repo, scope } = setup();
     repo.manifest.mockResolvedValue({ ...context, tenantId: '1' });

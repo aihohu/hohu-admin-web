@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyBulk, recommendRules, ruleKey, setRule, fingerprint, accessUse } from '../field-policy-rules';
+import { fieldChoiceMatrix } from '@/views/system/role/modules/field-choice-matrix';
+import { ruleKey, setRule, fingerprint, accessUse, matrixDeliveryIsMasked } from '../field-policy-rules';
 
 const read = { operation: 'read', purpose: 'management.read', use: '' };
 const write = { operation: 'update', purpose: 'management.update', use: '' };
@@ -14,7 +15,24 @@ const field = {
   ]
 } as Api.FieldManagement.Field;
 
+function matrix(rules: Api.FieldManagement.Rule[], fields = [field]) {
+  return fieldChoiceMatrix(
+    fields,
+    rules,
+    () => true,
+    () => true
+  );
+}
+
 describe('catalog-constrained local bulk draft', () => {
+  it('uses the module mask cap independently for viewing and exporting a field', () => {
+    const doc = {
+      objectId: 'system.user',
+      maskedFields: { export: ['support_contact'] }
+    } as Api.FieldManagement.Document;
+    expect(matrixDeliveryIsMasked(doc, 'support_contact', 'export')).toBe(true);
+    expect(matrixDeliveryIsMasked(doc, 'support_contact', 'read')).toBe(false);
+  });
   it('compares canonical rule values independent of JSON property order', () => {
     const original = setRule([], field, read, 'masked')[0];
     const reordered = {
@@ -29,36 +47,39 @@ describe('catalog-constrained local bulk draft', () => {
     expect(accessUse({ operation: 'replace', purpose: 'import', use: '' })).toBe('importUpdate');
     expect(accessUse({ operation: 'eq', purpose: 'import', use: 'match' })).toBe('importMatch');
   });
-  it('defaults sensitive allow to masked and limits changes to current tab', () => {
-    const result = applyBulk([], [field], 'reading', 'allow');
-    expect(result.rules).toEqual([
+  it('defaults sensitive allow to masked and limits changes to the selected column', () => {
+    const result = matrix([]).apply(['user_email'], ['read'], true, true);
+    expect(result).toEqual([
       { fieldId: 'user_email', access: read, effect: 'allow', level: 'masked', maskId: 'email/v1' }
     ]);
-    expect(result.masked).toBe(1);
-    expect(result.changed).toBe(1);
   });
-  it('keeps explicit deny on recommendation and never recommends writes', () => {
+  it('leaves an explicit deny untouched outside the declared choices', () => {
     const denied = setRule([], field, read, 'deny');
-    expect(recommendRules(denied, [field])).toEqual(denied);
-    expect(recommendRules([], [field])).toHaveLength(1);
+    const selected = fieldChoiceMatrix(
+      [field],
+      denied,
+      (_, c) => c.access === write,
+      () => true
+    );
+    expect(selected.apply(['user_email'], ['read'], true, true)).toEqual(denied);
+    expect(selected.apply(['user_email'], selected.columns, true, true)).toEqual(
+      setRule(denied, field, write, 'allow')
+    );
   });
   it('skips structural and write-only secrets in bulk', () => {
-    expect(
-      applyBulk(
-        [],
-        [
-          { ...field, structural: true },
-          { ...field, bulkEligible: false }
-        ],
-        'writing',
-        'allow'
-      ).rules
-    ).toEqual([]);
+    const selected = matrix(
+      [],
+      [
+        { ...field, structural: true },
+        { ...field, fieldId: 'password', bulkEligible: false }
+      ]
+    );
+    expect(selected.apply(['user_email', 'password'], ['update'], true, true)).toEqual([]);
   });
   it('writes explicit denies and never mutates original or accepts unsupported grants', () => {
     const original = setRule([], field, read, 'masked');
-    const changed = applyBulk(original, [field], 'reading', 'deny');
-    expect(changed.rules[0].effect).toBe('deny');
+    const changed = matrix(original).apply(['user_email'], ['read'], false, true);
+    expect(changed[0].effect).toBe('deny');
     expect(original[0].effect).toBe('allow');
     expect(setRule(original, field, read, 'allow')).toEqual(original);
     expect(ruleKey(original[0])).toBe(

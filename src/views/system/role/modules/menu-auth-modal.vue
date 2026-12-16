@@ -14,6 +14,7 @@ interface Props {
 }
 
 const props = defineProps<Props>();
+const emit = defineEmits<{ saved: [roleId: string] }>();
 
 const visible = defineModel<boolean>('visible', {
   default: false
@@ -124,6 +125,7 @@ async function handleSubmit() {
     if (!error) {
       window.$message?.success?.($t('common.modifySuccess'));
       closeModal();
+      emit('saved', roleId);
     }
   } finally {
     if (token === generation) saving.value = false;

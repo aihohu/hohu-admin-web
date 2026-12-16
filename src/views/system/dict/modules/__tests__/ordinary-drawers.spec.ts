@@ -1,11 +1,13 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, ref } from 'vue';
+import DemoDrawer from '@/views/system/data-scope-demo/modules/data-scope-demo-operate-drawer.vue';
 import DictTypeDrawer from '../dict-type-operate-drawer.vue';
 import DictDataDrawer from '../dict-data-operate-drawer.vue';
 import DictDataSearch from '../dict-data-search.vue';
 
 const api = vi.hoisted(() => ({
+  fetchCreateDataScopeDemo: vi.fn(),
   fetchSaveDictType: vi.fn(),
   fetchUpdateDictType: vi.fn(),
   fetchSaveDictData: vi.fn(),
@@ -49,6 +51,19 @@ describe('ordinary drawers and search', () => {
     vi.clearAllMocks();
     Object.values(api).forEach(fn => fn.mockResolvedValue({ error: null, data: [] }));
   });
+  it('omits a restricted optional value when creating a demo record', async () => {
+    const wrapper = mount(DemoDrawer, {
+      global,
+      props: { operateType: 'add', capabilities: { canCreate: true, create: ['title', 'status'] } }
+    });
+    await wrapper.setProps({ visible: true });
+    expect(wrapper.findAllComponents(Input)).toHaveLength(1);
+    wrapper.findComponent(Input).vm.$emit('update:value', 'visible');
+    await flushPromises();
+    await (wrapper.vm as unknown as { handleSubmit(): Promise<void> }).handleSubmit();
+    expect(api.fetchCreateDataScopeDemo).toHaveBeenCalledWith({ title: 'visible', status: '1' });
+  });
+
   it('allows an authorized rename and submits only that explicit field', async () => {
     const wrapper = mount(DictTypeDrawer, {
       global,

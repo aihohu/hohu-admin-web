@@ -15,6 +15,7 @@ declare namespace Api {
       safeRecommendation: boolean;
     };
     type Field = {
+      labelKey?: App.I18n.I18nKey;
       fieldId: string;
       valueType: string;
       maskId: string | null;
@@ -24,7 +25,10 @@ declare namespace Api {
       sources: { objectId: string; fieldId: string }[];
       choices: Choice[];
     };
+    type EntryPurpose = 'read' | 'create' | 'update' | 'import' | 'export';
+    type MenuEntry = { menuId: string; purpose: EntryPurpose };
     type Object = {
+      menuEntries?: MenuEntry[];
       objectId: string;
       domainKind: string;
       scopeAdapter: string;
@@ -37,6 +41,9 @@ declare namespace Api {
       freeze: boolean;
     };
     type Context = {
+      saveEffective?: boolean;
+      tenantManagement?: boolean;
+      roleFieldSaveEnabled?: boolean;
       functionFieldDefaults?: boolean;
       departmentContactDefaults?: boolean;
       catalogDigest: string;
@@ -65,22 +72,33 @@ declare namespace Api {
       query: string[];
       create?: string[];
       update?: string[];
+      importCreate?: string[];
+      importUpdate?: string[];
+      importMatch?: string[];
+      importRelations?: string[];
+      export?: string[];
     };
     type ListPolicy = FieldSelections & {
       mode: 'restrict_selected' | 'allow_selected';
-      sensitive?: FieldSelections;
+      sensitive?: Partial<FieldSelections>;
     };
     type Document = Context & {
+      ruleFields?: Partial<Record<'read' | 'create' | 'update', string[]>>;
+      maskedFields?: Partial<Record<'read' | 'export', string[]>>;
       departmentDefaults?: boolean;
       listPolicy?: ListPolicy | null;
       listFields?: FieldSelections;
       copyFields?: FieldSelections | null;
       listMenuIds?: string[];
+      menuRequirements?: Partial<Record<keyof FieldSelections, string[][]>>;
+      fieldMenuRequirements?: Partial<Record<keyof FieldSelections, Record<string, string[]>>>;
       actionMenuIds?: Partial<Record<keyof FieldSelections, string[]>>;
       listAccesses?: Pick<Rule, 'fieldId' | 'access'>[];
       sensitiveFields?: string[];
       defaultMaskedRead?: string[];
       listActionGranted?: boolean;
+      actionGrants?: Partial<Record<keyof FieldSelections, boolean>>;
+      unavailableFields?: Partial<FieldSelections>;
       listRemainder?: Rule[];
       role: Role;
       objectId: string;
@@ -111,6 +129,14 @@ declare namespace Api {
       expectedBindingVersion: string;
       rules: Rule[];
       listPolicy?: ListPolicy;
+    };
+    type MenuSelection = { before: string[]; after: string[] };
+    type RolePermissions = {
+      menu?: MenuSelection;
+      expectedEpoch: string;
+      requestId: string;
+      reason: string;
+      changes: (Draft & { objectId: string; previewDigest: string })[];
     };
     type ManifestDraft = { catalogDigest: string; expectedVersion: string };
     type Activation = ManifestDraft & {
@@ -155,6 +181,7 @@ declare namespace Api {
       after: string;
     };
     type DefaultsRole = Role & {
+      gainsEffectiveSave?: boolean;
       optionalContacts: string[];
       expandedCount: number;
       narrowedCount: number;
@@ -178,6 +205,7 @@ declare namespace Api {
       stamp: string;
       review: string;
       confirmed: true;
+      confirmEffectiveSave?: boolean;
       requestId: string;
       reason: string;
     };

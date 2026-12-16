@@ -3,7 +3,6 @@ type Rule = Api.FieldManagement.Rule;
 type Field = Api.FieldManagement.Field;
 type Access = Api.FieldManagement.Access;
 type Value = Api.FieldManagement.ChoiceValue;
-export type PolicyTab = 'reading' | 'writing' | 'transfer';
 export type PolicyUse =
   | 'read'
   | 'query'
@@ -13,12 +12,6 @@ export type PolicyUse =
   | 'importUpdate'
   | 'importMatch'
   | 'export';
-
-export const policyGroups: { id: PolicyTab; uses: PolicyUse[] }[] = [
-  { id: 'reading', uses: ['read', 'query'] },
-  { id: 'writing', uses: ['create', 'update'] },
-  { id: 'transfer', uses: ['importCreate', 'importUpdate', 'importMatch', 'export'] }
-];
 
 export function accessUse(access: Access): PolicyUse {
   if (access.purpose === 'import') {
@@ -33,8 +26,30 @@ export function accessUse(access: Access): PolicyUse {
   return 'query';
 }
 
+export function selectionUse(access: Access): keyof Api.FieldManagement.FieldSelections {
+  return access.purpose === 'import' && access.operation === 'replace' ? 'importRelations' : accessUse(access);
+}
+
 export function ruleKey(rule: { fieldId: string; access: Access }): string {
   return JSON.stringify([rule.fieldId, rule.access.operation, rule.access.purpose, rule.access.use]);
+}
+
+/** Delivery level once this purpose is managed by the object mode. */
+export function matrixDeliveryIsMasked(
+  document: Api.FieldManagement.Document,
+  fieldId: string,
+  purpose: 'read' | 'export',
+  field?: Field
+) {
+  if (document.maskedFields?.[purpose]?.includes(fieldId)) return true;
+  if (field?.readCap === 'masked' || (purpose === 'read' && document.defaultMaskedRead?.includes(fieldId))) return true;
+  const accessPurpose = purpose === 'read' ? 'management.read' : 'export';
+  const choices = field?.choices?.filter(
+    choice => choice.access.operation === purpose && choice.access.purpose === accessPurpose
+  );
+  return Boolean(
+    choices?.length && choices.every(choice => choice.values.includes('masked') && !choice.values.includes('plain'))
+  );
 }
 
 export function fingerprint(rules: readonly Rule[]) {
@@ -66,62 +81,4 @@ export function setRule(rules: readonly Rule[], field: Field, access: Access, va
       maskId: value === 'masked' ? field.maskId : null
     });
   return result;
-}
-
-function allowedValue(values: Value[]): Value | undefined {
-  return values.includes('masked')
-    ? 'masked'
-    : values.includes('plain')
-      ? 'plain'
-      : values.includes('allow')
-        ? 'allow'
-        : undefined;
-}
-
-export function applyBulk(
-  initial: readonly Rule[],
-  fields: readonly Field[],
-  tab: PolicyTab,
-  effect: 'allow' | 'deny'
-) {
-  let rules = [...initial];
-  let count = 0;
-  let changed = 0;
-  let skipped = 0;
-  let masked = 0;
-  const uses = policyGroups.find(group => group.id === tab)?.uses ?? [];
-  for (const field of fields) {
-    for (const choice of field.choices.filter(c => uses.includes(accessUse(c.access)))) {
-      count++;
-      const value = effect === 'deny' ? 'deny' : allowedValue(choice.values);
-      if (field.structural || !field.bulkEligible || !value || !choice.values.includes(value)) {
-        skipped++;
-        continue;
-      }
-      if (ruleValue(rules, field.fieldId, choice.access) === value) continue;
-      rules = setRule(rules, field, choice.access, value);
-      changed++;
-      if (value === 'masked') masked++;
-    }
-  }
-  return { rules, count, changed, skipped, masked };
-}
-
-export function recommendRules(initial: readonly Rule[], fields: readonly Field[]): Rule[] {
-  let rules = [...initial];
-  for (const field of fields) {
-    if (field.structural || !field.bulkEligible) continue;
-    for (const choice of field.choices) {
-      const value = allowedValue(choice.values);
-      if (
-        choice.safeRecommendation &&
-        ['read', 'query'].includes(accessUse(choice.access)) &&
-        value &&
-        ruleValue(rules, field.fieldId, choice.access) === 'unset'
-      ) {
-        rules = setRule(rules, field, choice.access, value);
-      }
-    }
-  }
-  return rules;
 }

@@ -102,12 +102,19 @@ function confirmSwitch() {
   const narrowed = records.value.reduce((n, role) => n + role.narrowedCount, 0);
   dialog.warning({
     title: $t('fieldPolicy.confirmDefaults'),
-    content: $t('fieldPolicy.confirmDefaultsHint', {
-      tenant: props.manifest.tenantId,
-      count: records.value.length,
-      expanded,
-      narrowed
-    }),
+    content:
+      $t('fieldPolicy.confirmDefaultsHint', {
+        tenant: props.manifest.tenantId,
+        count: records.value.length,
+        expanded,
+        narrowed
+      }) +
+      (props.manifest.roleFieldSaveEnabled === false
+        ? ' ' +
+          $t('fieldPolicy.confirmEffectiveEditors', {
+            count: records.value.filter(role => role.gainsEffectiveSave).length
+          })
+        : ''),
     positiveText: $t('fieldPolicy.enableDefaults'),
     negativeText: $t('common.cancel'),
     onPositiveClick: () => {
@@ -144,6 +151,7 @@ function confirmSwitch() {
           · {{ scopeLabel(role.dataScope) }} ·
           {{ $t('fieldPolicy.impactCount', { count: role.changes.length }) }}
         </summary>
+        <p v-if="role.gainsEffectiveSave">{{ $t('fieldPolicy.gainsEffectiveSave') }}</p>
         <p v-if="role.changes.length">
           {{ $t('fieldPolicy.impactDirection', { expanded: role.expandedCount, narrowed: role.narrowedCount }) }}
         </p>

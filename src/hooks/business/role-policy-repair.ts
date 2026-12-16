@@ -84,7 +84,7 @@ export function useRolePolicyRepair(options: {
     const filtered = Object.entries(params).some(
       ([key, value]) => !['current', 'size'].includes(key) && value !== null && value !== undefined && value !== ''
     );
-    const fieldRefusal = body?.errorCode === 'FIELD_POLICY_UNAVAILABLE' || body?.errorCode === 'FIELD_POLICY_DENIED';
+    const fieldRefusal = ['FIELD_POLICY_UNAVAILABLE', 'FIELD_POLICY_DENIED'].includes(body?.errorCode ?? '');
     if (!result.error || !options.canRepair() || filtered || !fieldRefusal) return result;
     try {
       const rows = await loadRolePolicyAnchors(options.repository, abort.signal);
