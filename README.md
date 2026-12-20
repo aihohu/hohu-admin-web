@@ -40,14 +40,9 @@ This repository provides HoHu's Vue 3 Web frontend, including application AI ass
 
 ## Quick start
 
-Full application development requires Git, Python 3.12+, uv, Node.js, pnpm, and reachable PostgreSQL and Redis services. Follow the [development setup guide](https://hohu.org/guide/quick-start.html); see [install Skills](https://hohu.org/guide/cli/skills.html) for the Skills installer's Node.js requirements.
+Install HoHu 0.2.0 on an empty database. Follow the [controlled installation guide](https://github.com/aihohu/hohu-admin/blob/release/0.2.0/docs/CONTROLLED-INSTALL.md) to pair Backend and Web with PostgreSQL and Redis. The host controller migrates and seeds the database. Complete tenant setup at the regular console address. No previous release is required.
 
-Install HoHu CLI first:
-
-```bash
-uv tool install hohu
-hohu --version
-```
+For development, prepare Git, Python 3.12+, uv, Node.js and pnpm. Web development can use a running backend.
 
 ### Create and develop with AI
 
@@ -59,7 +54,7 @@ npx skills@latest add aihohu/hohu-skills
 
 Select `hohu-project`, `hohu-business-module`, and your coding assistant, such as Claude Code, Cursor, or Codex. Reopen the assistant, verify that the Skills are available, and ask:
 
-> Use hohu-project to create my-project with Backend and Web only. Check the development environment and database configuration, initialize and start the project, and report the URLs and verification results.
+> Use hohu-project to create a Backend and Web project. Check versions and prerequisites against the 0.2 controlled installation guide. Preserve existing databases and credentials.
 
 For an existing project, install and use Skills from the common Backend/Web root. Once it is running, describe a business feature:
 
@@ -67,20 +62,9 @@ For an existing project, install and use Skills from the common Backend/Web root
 
 Equipment lending is a development example to implement. Skills provide workflows, not dependency installation or service configuration. Application AI and coding-assistant models are configured separately. See [AI-assisted development](https://hohu.org/guide/ai-coding.html) for the full workflow.
 
-### Create a project with CLI
+### Connect to Backend 0.2.0
 
-Select **Backend** and **Frontend** in the creation wizard:
-
-```bash
-hohu create my-project
-cd my-project
-hohu init
-hohu dev
-```
-
-`hohu init` installs selected component dependencies, prepares backend configuration, runs migrations, and synchronizes built-in data. If the first run fails to connect, update PostgreSQL and Redis connections in the backend `.env` and run `hohu init` again, preserving existing secrets and passwords.
-
-The default Web address is <http://localhost:9527> and the backend is <http://127.0.0.1:8000>; use terminal output if ports differ. For first sign-in, use `admin` and `HOHU_ADMIN_PASSWORD` from the backend `.env`. Existing accounts use their current passwords. See [AI configuration and operations](https://hohu.org/guide/operations/ai.html) for providers, models, and authorization.
+Supply the verified Web build and its full source commit to the host controller. At the usual console address, open Role Management, select Permissions and follow the [installation guide](https://github.com/aihohu/hohu-admin/blob/release/0.2.0/docs/CONTROLLED-INSTALL.md) to activate tenant policies. Finish the preparation session from the role list. In normal operation, tenants with role saving enabled apply menu and field changes in one save.
 
 ### Run Web independently
 
@@ -112,7 +96,7 @@ Production builds use `prod` mode and write to `dist/`. The current `.env.prod` 
 
 | Scenario                    | Setup                                                                                                                                                   |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Full application deployment | Use HoHu CLI and Docker Compose; follow the [deployment guide](https://hohu.org/guide/deploy.html) for versions, access ports, storage, and HTTPS       |
+| Full application deployment | Pin matching images and follow the [0.2 installation guide](https://github.com/aihohu/hohu-admin/blob/release/0.2.0/docs/CONTROLLED-INSTALL.md).        |
 | Custom Web image            | See Dockerfile; runtime Nginx uses API_URL for backend forwarding and requires a trailing `/`, as shown in [nginx.conf.template](./nginx.conf.template) |
 | Hosting dist                | Serve the dist contents, proxy `/api/`, and fall back to `/index.html` for the default history routing                                                  |
 | Local preview               | `pnpm preview` defaults to port 9725 and serves static output without the development API proxy                                                         |
@@ -143,7 +127,7 @@ See [package.json](./package.json) and [pnpm-lock.yaml](./pnpm-lock.yaml) for ex
 
 ## Development and contributions
 
-The Web image defaults to `single` tenant mode. Build a hosted Web with `docker build --build-arg VITE_TENANT_MODE=hosted -t your-web-image .` and configure the Backend for hosted tenants separately. This is a compile-time choice; setting it on a running Nginx container does not change the built interface or grant tenant access.
+Set WEB_SOURCE_SHA to the full Web commit when building the installation bundle. The Web image defaults to `single` tenant mode. Build a hosted Web with `docker build --build-arg WEB_SOURCE_SHA="$WEB_SOURCE_SHA" --build-arg VITE_TENANT_MODE=hosted -t your-web-image .` and configure the Backend for hosted tenants separately. This is a compile-time choice; setting it on a running Nginx container does not change the built interface or grant tenant access.
 
 Use Composition API with `<script setup lang="ts">`. Pages live in `src/views/`, requests in `src/service/api/`, API types in `src/typings/api/`, and translated interface text in `src/locales/`. Reuse the shared request layer for authentication, refresh, and errors rather than adding page-specific clients.
 

@@ -4,21 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [v0.2.0]
 
-### System-wide Field Policy Interaction
+### Role permissions
 
-- Keep the same login address and role drawer throughout installation, upgrade and normal operation. Maintenance uses a short-lived in-memory identity and the verified standard Web build.
+- Open Permissions from a role in Role Management. Choose a menu on the left and configure the fields it exposes. Where role saving is enabled, menu and field changes take effect immediately when you save. Cancelling discards unsaved changes.
+- Restrict selected fields or allow only selected fields. View, filter, create, update, import and export are separate choices. The server determines which choices are available and where masking is required.
+- Show search filters only when the user can query the field. Clear filters that are no longer allowed. Hide stale AI content and recover authorized results without resending an action.
 
-- Add field permission management to the existing role actions beside menu permissions, using the shared business-object catalog. Provide the recommended configuration, allow-all and deny-all controls alongside separate reading, creating, updating, querying, importing and exporting purposes; functional button permissions remain separate requirements.
-- Manage candidates, validation, revision conflicts, complete tenant manifests, explicit activation and freezing through the real management API and controlled preparation identity handoff. Saving a candidate does not activate it; ungranted fields are denied after enforcement, and platform-fixed restrictions remain controlled by the server.
-- Render lists, filters, forms, trees, selectors and sparse update payloads for users, ordinary and relationship objects, configuration, settings and tasks from the server's capabilities. Hidden and write-only fields are not reconstructed from stale client state; authorization changes require current server decisions.
-- Preserve field provenance and denial feedback across registered import/export, template, error-file and download flows. UI visibility does not grant server authority, and cached older Web submissions remain subject to server-side write validation.
-- Clear private AI results after field authority becomes stale and recover the conversation through a read-only request without resending messages or confirmations.
+### Independent installation
 
-### Compatibility and Release
-
-- Pair Web 0.2.0 with Backend 0.2.0. The version entry prepares a candidate; the matching Backend product `release.json` determines the final image pair, verified platforms, CLI procedure and upgrade sources.
-- Existing tenants remain in legacy mode until explicit qualified activation. Upgrade cached clients and verify denied older submissions against the target backend before opening access.
-- Follow the 0.2 controlled installation and recovery procedure. A successful component build does not establish product installation or recovery qualification; mobile and desktop clients remain outside this release.
+- Pair Web 0.2.0 with Backend 0.2.0 on an empty database. Follow the Backend guide at `docs/CONTROLLED-INSTALL.md`. Keep the verified Web build and console address throughout installation.
+- During maintenance, authorized operators use Role Management to preview policies, save drafts, confirm the tenant manifest, check readiness and activate it. Return to the role list and finish the preparation session before the host resumes database access.
+- The product `release.json` identifies the published images, platforms, installation procedure and any supported upgrade sources. App and Desktop are outside this release.
 
 ## [v0.1.6]
 
