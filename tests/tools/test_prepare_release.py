@@ -2,6 +2,7 @@
 
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -110,6 +111,22 @@ class PrepareReleaseTests(unittest.TestCase):
             )
             result = self.run_tool()
             self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_role_save_and_maintenance_are_distinct_in_release_notes(self):
+        version = json.loads((ROOT / "package.json").read_text("utf-8"))["version"]
+        if version != "0.2.0":
+            self.skipTest("0.2.0 installation contract")
+        notes = runpy.run_path(str(TOOL))["prepare"](ROOT, "v" + version)
+        self.assertIn("take effect immediately", notes)
+        self.assertIn("maintenance", notes)
+        self.assertNotIn("Saving a candidate does not activate it", notes)
+
+    def test_web_points_to_controlled_installation(self):
+        for filename in ("README.md", "README.zh-CN.md"):
+            with self.subTest(filename):
+                text = (ROOT / filename).read_text("utf-8")
+                self.assertIn("docs/CONTROLLED-INSTALL.md", text)
+                self.assertNotRegex(text, r"(?m)^hohu init\s*$")
 
 
 if __name__ == "__main__":

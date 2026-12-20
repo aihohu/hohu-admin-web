@@ -40,14 +40,9 @@
 
 ## 快速开始
 
-开发完整应用需要 Git、Python 3.12+、uv、Node.js、pnpm，以及可连接的 PostgreSQL 和 Redis。按[开发环境指南](https://hohu.org/zh/guide/quick-start.html)准备环境；Skills 安装器的 Node.js 要求见[安装 Skills](https://hohu.org/zh/guide/cli/skills.html)。
+HoHu 0.2.0 可直接使用空数据库安装。请先阅读 [0.2 受控安装指南](https://github.com/aihohu/hohu-admin/blob/release/0.2.0/docs/CONTROLLED-INSTALL.md)，准备配套的 Backend、Web、PostgreSQL 和 Redis。首次安装由宿主控制器迁移和初始化，随后在原后台地址完成租户权限配置。无需安装旧版。
 
-先安装 HoHu CLI：
-
-```bash
-uv tool install hohu
-hohu --version
-```
+开发环境需要 Git、Python 3.12+、uv、Node.js 和 pnpm。单独开发 Web 时可连接已准备好的后端。
 
 ### 通过 AI 创建与开发
 
@@ -59,7 +54,7 @@ npx skills@latest add aihohu/hohu-skills
 
 选择 `hohu-project`、`hohu-business-module` 和你的编程助手，例如 Claude Code、Cursor 或 Codex。重新打开助手并确认 Skills 可用，再提出：
 
-> 使用 hohu-project 创建 my-project，只需要 Backend 和 Web。检查开发环境与数据库配置，初始化并启动项目，给出访问地址和验证结果。
+> 使用 hohu-project 创建只含 Backend 和 Web 的项目，检查版本与开发环境。按 0.2 受控安装指南列出准备工作，保留已有数据库和凭据。
 
 已有项目时，在 Backend/Web 的共同根目录安装并使用 Skills。项目运行后，可以继续提出业务需求：
 
@@ -67,20 +62,9 @@ npx skills@latest add aihohu/hohu-skills
 
 设备借用是需要实现的开发示例。Skills 提供工作流，不代替依赖安装和服务配置；应用内 AI 与编程助手的模型分别配置。完整流程见 [AI 辅助开发](https://hohu.org/zh/guide/ai-coding.html)。
 
-### 通过 CLI 创建项目
+### 连接 Backend 0.2.0
 
-按创建向导选择 **Backend** 和 **Frontend**：
-
-```bash
-hohu create my-project
-cd my-project
-hohu init
-hohu dev
-```
-
-`hohu init` 安装所选组件依赖、准备后端配置并执行迁移与基础数据同步。首次运行若连接失败，修改后端 `.env` 中的 PostgreSQL、Redis 连接，再运行 `hohu init`，保留已有密钥与密码。
-
-默认 Web 地址为 <http://localhost:9527>，后端为 <http://127.0.0.1:8000>；端口变化时以终端输出为准。首次登录使用 `admin` 和后端 `.env` 中的 `HOHU_ADMIN_PASSWORD`；已有账号使用当前密码。应用内 AI 的提供商、模型和授权见 [AI 配置与运维](https://hohu.org/zh/guide/operations/ai.html)。
+完整首装时，将已核验的 Web 构建目录和对应的完整提交 SHA 交给宿主控制器。在原后台地址进入「角色管理 → 权限配置」，按[安装指南](https://github.com/aihohu/hohu-admin/blob/release/0.2.0/docs/CONTROLLED-INSTALL.md)完成首次激活，返回角色列表并结束准备会话。日常使用已启用角色保存的租户时，修改菜单与字段权限后点击一次「保存」即可生效。
 
 ### 单独运行 Web
 
@@ -110,12 +94,12 @@ pnpm build
 
 生产构建使用 `prod` 模式，产物位于 `dist/`。当前 `.env.prod` 的 API 基地址为 `/api`，部署时需要反向代理到后端；`VITE_HTTP_PROXY` 只控制开发代理。`VITE_*` 是客户端公开配置，不放模型密钥、数据库密码或其他服务端凭据。修改构建变量后需要重新构建。
 
-| 场景            | 说明                                                                                                                    |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| 全栈部署        | 使用 HoHu CLI 与 Docker Compose，按[部署指南](https://hohu.org/zh/guide/deploy.html)配置版本、访问端口、存储和 HTTPS    |
-| 自定义 Web 镜像 | 参考 Dockerfile；运行时 Nginx 使用 API_URL 转发后端，地址需以 `/` 结尾，见 [nginx.conf.template](./nginx.conf.template) |
-| 托管 dist       | 将 dist 内容放到静态服务器，配置 `/api/` 代理；默认 history 路由需要回退到 `/index.html`                                |
-| 本地预览        | `pnpm preview` 默认端口 9725，仅预览静态产物，不提供开发环境 API 代理                                                   |
+| 场景            | 说明                                                                                                                                 |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| 全栈部署        | 按 [0.2 受控安装指南](https://github.com/aihohu/hohu-admin/blob/release/0.2.0/docs/CONTROLLED-INSTALL.md) 固定配套镜像并配置启动交接 |
+| 自定义 Web 镜像 | 参考 Dockerfile；运行时 Nginx 使用 API_URL 转发后端，地址需以 `/` 结尾，见 [nginx.conf.template](./nginx.conf.template)              |
+| 托管 dist       | 将 dist 内容放到静态服务器，配置 `/api/` 代理；默认 history 路由需要回退到 `/index.html`                                             |
+| 本地预览        | `pnpm preview` 默认端口 9725，仅预览静态产物，不提供开发环境 API 代理                                                                |
 
 上线前验证深层路由刷新、登录、文件操作和 AI 流式响应。完整升级步骤见[升级、备份与恢复](https://hohu.org/zh/guide/operations/upgrade.html)。
 
@@ -143,7 +127,7 @@ pnpm build
 
 ## 开发与参与贡献
 
-Web 镜像默认使用 `single` 单租户模式。托管多租户 Web 使用 `docker build --build-arg VITE_TENANT_MODE=hosted -t your-web-image .` 构建，并另外配置 Backend 的 hosted 租户模式。这是编译时配置；在运行中的 Nginx 容器设置该变量不会改变已构建界面，也不会授予租户访问权限。
+构建安装用的 Web 资源时将 WEB_SOURCE_SHA 设为完整 Web 提交 SHA。Web 镜像默认使用 `single` 单租户模式。托管多租户 Web 使用 `docker build --build-arg WEB_SOURCE_SHA="$WEB_SOURCE_SHA" --build-arg VITE_TENANT_MODE=hosted -t your-web-image .` 构建，并另外配置 Backend 的 hosted 租户模式。这是编译时配置；在运行中的 Nginx 容器设置该变量不会改变已构建界面，也不会授予租户访问权限。
 
 组件使用 Composition API 与 `<script setup lang="ts">`。页面放在 `src/views/`，请求放在 `src/service/api/`，API 类型放在 `src/typings/api/`，界面文案接入 `src/locales/`。复用统一请求层处理认证、刷新和错误，不在页面另建请求客户端。
 
