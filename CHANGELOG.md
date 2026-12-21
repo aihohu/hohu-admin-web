@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v0.2.0]
+
+### Role permissions
+
+- Open Permissions from a role in Role Management. Choose a menu on the left and configure the fields it exposes. Where role saving is enabled, menu and field changes take effect immediately when you save. Cancelling discards unsaved changes.
+- Restrict selected fields or allow only selected fields. View, filter, create, update, import and export are separate choices. The server determines which choices are available and where masking is required.
+- Show search filters only when the user can query the field. Clear filters that are no longer allowed. Hide stale AI content and recover authorized results without resending an action.
+
+### Independent installation
+
+- Pair Web 0.2.0 with Backend 0.2.0 on an empty database. Follow the Backend guide at `docs/CONTROLLED-INSTALL.md`. Keep the verified Web build and console address throughout installation.
+- During maintenance, authorized operators use Role Management to preview policies, save drafts, confirm the tenant manifest, check readiness and activate it. Return to the role list and finish the preparation session before the host resumes database access.
+- The product `release.json` identifies the published images, platforms, installation procedure and any supported upgrade sources. App and Desktop are outside this release.
+
 ## [v0.1.6]
 
 ### Compatibility Fixes

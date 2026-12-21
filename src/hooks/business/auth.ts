@@ -3,14 +3,14 @@ import { useAuthStore } from '@/store/modules/auth';
 export function useAuth() {
   const authStore = useAuthStore();
 
-  function hasAuth(codes: string | string[]) {
+  function hasAuth(codes: string | string[], allowWildcard = true) {
     if (!authStore.isLogin) {
       return false;
     }
 
     const { buttons } = authStore.userInfo;
 
-    if (buttons.includes('*')) {
+    if (allowWildcard && buttons.includes('*')) {
       return true;
     }
 
