@@ -5,12 +5,66 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tools.ops import sync_git_mirror as mirror
+
+
+def _cleanup_mirror_directory(temporary: TemporaryDirectory) -> None:
+    # A Git subprocess can briefly leave checkout handles open on Windows.
+    for delay in (0.01, 0.03, 0.06, 0.12, 0.25, 0.5):
+        try:
+            temporary.cleanup()
+            return
+        except PermissionError as error:
+            if getattr(error, "winerror", None) != 32:
+                raise
+            time.sleep(delay)
+    temporary.cleanup()
+
+
+class MirrorCleanupTests(unittest.TestCase):
+    @staticmethod
+    def sharing_violation():
+        error = PermissionError("checkout in use")
+        error.winerror = 32
+        return error
+
+    @patch("time.sleep")
+    def test_releases_directory_after_transient_sharing_violation(self, sleep):
+        temporary = Mock(spec=TemporaryDirectory)
+        temporary.cleanup.side_effect = [self.sharing_violation(), None]
+        _cleanup_mirror_directory(temporary)
+        self.assertEqual(temporary.cleanup.call_count, 2)
+        sleep.assert_called_once()
+
+    @patch("time.sleep")
+    def test_persistent_sharing_violation_is_reported(self, sleep):
+        temporary = Mock(spec=TemporaryDirectory)
+        error = self.sharing_violation()
+        temporary.cleanup.side_effect = error
+        with self.assertRaises(PermissionError) as raised:
+            _cleanup_mirror_directory(temporary)
+        self.assertIs(raised.exception, error)
+        self.assertGreater(sleep.call_count, 0)
+        self.assertEqual(temporary.cleanup.call_count, sleep.call_count + 1)
+        self.assertLessEqual(sum(c.args[0] for c in sleep.call_args_list), 1)
+
+    @patch("time.sleep")
+    def test_other_errors_are_reported_immediately(self, sleep):
+        for error in (PermissionError("access denied"), OSError("I/O failure")):
+            with self.subTest(error=error):
+                temporary = Mock(spec=TemporaryDirectory)
+                temporary.cleanup.side_effect = error
+                with self.assertRaises(type(error)) as raised:
+                    _cleanup_mirror_directory(temporary)
+                self.assertIs(raised.exception, error)
+                temporary.cleanup.assert_called_once_with()
+                sleep.assert_not_called()
 
 
 class MirrorTests(unittest.TestCase):
@@ -29,7 +83,7 @@ class MirrorTests(unittest.TestCase):
         parent = Path(__file__).resolve().parents[2] / ".local/tests/gitee-mirror"
         parent.mkdir(parents=True, exist_ok=True)
         temporary = TemporaryDirectory(dir=parent)
-        self.addCleanup(temporary.cleanup)
+        self.addCleanup(_cleanup_mirror_directory, temporary)
         root = Path(temporary.name)
         self.source = root / "source.git"
         self.target = root / "target.git"
