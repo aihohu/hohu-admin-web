@@ -18,13 +18,14 @@ on:
         default: ''
 
       channel:
-        description: '应用来源：default 当前默认提交 / stable-0.1 独立稳定补丁'
+        description: '应用来源：default 当前默认提交 / stable-0.1 独立补丁 / first-delivery 按审查清单补发'
         type: choice
         required: true
         default: default
         options:
           - default
           - stable-0.1
+          - first-delivery
       source_sha:
         description: 'stable-0.1 本仓受保护补丁分支的完整提交 SHA；default 留空'
         type: string
@@ -38,6 +39,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: image-publish-${{ github.repository }}
@@ -48,6 +50,8 @@ env:
   IMAGE_NAME: ${{ github.repository }}
   DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
   RELEASE_TAG: ${{ inputs.version }}
+  RELEASE_CHANNEL: ${{ inputs.channel }}
+  RELEASE_MODE: ${{ inputs.mode }}
   ACR_MIRROR_ENABLED: ${{ vars.ACR_MIRROR_ENABLED }}
   ACR_REGISTRY: ${{ vars.ACR_REGISTRY }}
   ACR_REPOSITORY: ${{ vars.ACR_REPOSITORY }}
@@ -93,7 +97,13 @@ jobs:
           RELEASE_CHANNEL: ${{ inputs.channel }}
           RELEASE_SOURCE_SHA: ${{ inputs.source_sha }}
           RELEASE_PEER_SHA: ${{ inputs.peer_sha }}
-        run: python3 -B -m tools.ops.stable_release --github-output "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASE_CHANNEL" == first-delivery ]]; then
+            python3 -B -m tools.ops.release_recovery select --github-output "$GITHUB_OUTPUT"
+          else
+            python3 -B -m tools.ops.stable_release --github-output "$GITHUB_OUTPUT"
+          fi
 
       - name: Checkout the selected application for metadata
         uses: actions/checkout@v6
@@ -112,7 +122,7 @@ jobs:
             --notes-file .local/artifacts/release-notes.md --github-output "$GITHUB_OUTPUT"
 
       - name: Reject an existing version from another run
-        if: steps.request.outputs.mode == 'release'
+        if: steps.request.outputs.mode == 'release' && inputs.channel != 'first-delivery'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.request.outputs.tag }}
@@ -140,6 +150,7 @@ jobs:
     environment: docker
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v6
         with:
@@ -150,12 +161,18 @@ jobs:
         with:
           python-version: '3.13'
 
-      - name: Create or verify the tag owned by this run
+      - name: Verify the original tag or manage the tag for this run
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.version }}
           SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
-        run: python3 -B -m tools.ops.release_tag create
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASE_CHANNEL" == first-delivery ]]; then
+            python3 -B -m tools.ops.release_recovery verify
+          else
+            python3 -B -m tools.ops.release_tag create
+          fi
 
   docker:
     name: Build and Push Docker Image
@@ -182,6 +199,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      actions: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -204,7 +222,11 @@ jobs:
       - name: Record source commit
         id: source
         shell: bash
-        run: printf 'sha=%s\n' "$(git -C .local/release-source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          sha="$(git -C .local/release-source rev-parse HEAD)"
+          test "$sha" = "$RELEASE_SOURCE_SHA"
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
 
       - name: Verify standalone image mirror tooling
         run: python3 -B -m unittest discover -s tests/tools -p test_sync_image_mirror.py -v
@@ -254,6 +276,7 @@ jobs:
           ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
           ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
           RELEASE_EXCLUSIVE_WRITER_CONFIRMED: ${{ vars.RELEASE_EXCLUSIVE_WRITER_CONFIRMED }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 -B -m tools.ops.release_build preflight
 
       - name: Set up QEMU
@@ -287,7 +310,8 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .local/release-source
-          file: .local/release-source/Dockerfile
+          file: ${{ inputs.channel == 'first-delivery' && 'Dockerfile' || '.local/release-source/Dockerfile' }}
+          pull: true
           build-args: WEB_SOURCE_SHA=${{ needs.prepare.outputs.source_sha }}
           platforms: linux/amd64,linux/arm64
           push: true
@@ -359,6 +383,10 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - name: Verify the first delivery target before authentication
+        if: inputs.channel == 'first-delivery'
+        run: python3 -B -m tools.ops.release_build check-identity
+
       - name: Install Skopeo
         run: |
           sudo apt-get update
@@ -400,9 +428,11 @@ jobs:
             --source "$SOURCE_IMAGE" --registry "$ACR_REGISTRY" --repository "$ACR_REPOSITORY" \
             --digest "$IMAGE_DIGEST" --tags-file "$MIRROR_WORK_DIR/tags.txt" \
             --work-dir "$MIRROR_WORK_DIR" --report "$MIRROR_REPORT"
-          printf '### ACR image mirror\n\n```json\n' >> "$GITHUB_STEP_SUMMARY"
-          cat "$MIRROR_REPORT" >> "$GITHUB_STEP_SUMMARY"
-          printf '\n```\n' >> "$GITHUB_STEP_SUMMARY"
+          {
+            printf '### ACR image mirror\n\n```json\n'
+            cat "$MIRROR_REPORT"
+            printf '\n```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload mirror verification report
         uses: actions/upload-artifact@v4
@@ -454,6 +484,10 @@ jobs:
           ref: ${{ needs.prepare.outputs.source_sha }}
           path: .local/release-source
           persist-credentials: false
+
+      - name: Verify the first delivery target before authentication
+        if: inputs.channel == 'first-delivery'
+        run: python3 -B -m tools.ops.release_build check-identity
 
       - name: Install delivery verification tooling
         run: |

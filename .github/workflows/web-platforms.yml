@@ -1,0 +1,60 @@
+name: Web image verification
+
+on:
+  pull_request:
+    branches: [main, 'release/*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-platforms-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  platforms:
+    name: Build and verify AMD64 and ARM64
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Select the application source for this recipe
+        id: selection
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B -m tools.ops.release_recovery pr-source --github-output "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ steps.selection.outputs.source_sha }}
+          path: .local/release-source
+          persist-credentials: false
+
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+          cache-image: false
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build both Web filesystems without publishing
+        env:
+          SOURCE_SHA: ${{ steps.selection.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C .local/release-source rev-parse HEAD)" = "$SOURCE_SHA"
+          docker buildx build --platform linux/amd64,linux/arm64 \
+            --file "$GITHUB_WORKSPACE/Dockerfile" \
+            --pull --no-cache --progress=plain \
+            --provenance=false --sbom=false \
+            --build-arg "WEB_SOURCE_SHA=$SOURCE_SHA" \
+            --output "type=local,dest=$RUNNER_TEMP/web-rootfs" .local/release-source
+
+      - name: Check executable architectures and console assets
+        env:
+          SOURCE_SHA: ${{ steps.selection.outputs.source_sha }}
+        run: python3 -B -m tools.ops.check_web_platforms "$RUNNER_TEMP/web-rootfs" "$SOURCE_SHA"

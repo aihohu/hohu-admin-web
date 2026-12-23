@@ -15,6 +15,7 @@ from tools.ops import release_preflight as probe
 from tools.ops import release_registry as registry
 
 ROOT = Path(__file__).resolve().parents[2]
+VERSION = json.loads((ROOT / "package.json").read_bytes())["version"]
 REPO = (
     "aihohu/hohu-admin"
     if (ROOT / "pyproject.toml").exists()
@@ -107,7 +108,7 @@ class ProtectedPreflightTests(unittest.TestCase):
                     "GITHUB_RUN_ID": "112",
                     "GITHUB_SHA": SHA,
                     "DEFAULT_BRANCH": "main",
-                    "RELEASE_TAG": "v0.2.0",
+                    "RELEASE_TAG": "v" + VERSION,
                     "RUNNER_TEMP": str(self.temp),
                     "RELEASE_EXCLUSIVE_WRITER_CONFIRMED": "true",
                     "ACR_MIRROR_ENABLED": "true",
@@ -213,7 +214,14 @@ class ProtectedPreflightTests(unittest.TestCase):
         for call in self.client.authenticate.call_args_list:
             self.assertEqual(call.kwargs, {"pull_only": True})
         self.assertEqual(
-            sum(c.args == ("0.2.0",) for c in self.client.manifest.call_args_list), 4
+            sum(c.args == (VERSION,) for c in self.client.manifest.call_args_list), 4
+        )
+
+    def test_controller_package_version_needs_no_manual_tag(self):
+        os.environ.pop("RELEASE_TAG")
+        self.check_run(0)
+        self.assertTrue(
+            any(c.args == (VERSION,) for c in self.client.manifest.call_args_list)
         )
 
     def test_wrong_context_destination_and_incomplete_credentials_stop_early(self):
@@ -237,8 +245,8 @@ class ProtectedPreflightTests(unittest.TestCase):
     def test_stale_source_tag_or_draft_blocks_login(self):
         for attr, value in [
             ("head", "f" * 40),
-            ("refs", [{"ref": "refs/tags/v0.2.0"}]),
-            ("releases", [{"tag_name": "v0.2.0", "draft": True}]),
+            ("refs", [{"ref": "refs/tags/v" + VERSION}]),
+            ("releases", [{"tag_name": "v" + VERSION, "draft": True}]),
         ]:
             with self.subTest(attr=attr), patch.object(self, attr, value):
                 self.check_run(1)
