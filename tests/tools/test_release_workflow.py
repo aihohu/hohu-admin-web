@@ -63,6 +63,35 @@ def enabled(
 
 
 class ReleaseWorkflowTests(unittest.TestCase):
+    def test_web_compiles_once_on_builder_and_ships_target_nginx(self):
+        dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+        stages = re.findall(r"^FROM (.+)$", dockerfile, re.M)
+        self.assertEqual(len(stages), 2)
+        self.assertRegex(
+            stages[0], r"^--platform=\$BUILDPLATFORM node:[\d.]+-alpine AS builder$"
+        )
+        self.assertRegex(stages[1], r"^nginx:[\d.]+-alpine$")
+        builder, runtime = dockerfile.split("FROM nginx:", 1)
+        self.assertNotRegex(builder, r"\bTARGET(?:ARCH|PLATFORM|OS|VARIANT)\b")
+        self.assertEqual(dockerfile.count("pnpm build"), 1)
+        self.assertIn('RUN WEB_SOURCE_SHA="$WEB_SOURCE_SHA" pnpm build', builder)
+        self.assertEqual(
+            re.findall(r"^COPY --from=builder (.+)$", runtime, re.M),
+            ["/app/dist /usr/share/nginx/html"],
+        )
+        self.assertIn("USER nginx", runtime)
+        self.assertIn("platforms: linux/amd64,linux/arm64", job("docker"))
+
+    def test_runtime_checks_base_architecture_before_export(self):
+        dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+        runtime = dockerfile.split("FROM nginx:", 1)[1]
+        self.assertIn("ARG TARGETARCH", runtime)
+        self.assertIn("apk --print-arch", runtime)
+        self.assertIn("amd64:x86_64", runtime)
+        self.assertIn("arm64:aarch64", runtime)
+        self.assertIn("exit 1", runtime)
+        self.assertIn("pull: true", job("docker"))
+
     def test_release_branch_ci_cannot_publish_even_with_successful_checks(self):
         for event in ("push", "pull_request", "workflow_call", "workflow_dispatch"):
             for mode in ("test", "release"):
@@ -134,7 +163,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertIn(command, ci)
         self.assertIn("pnpm install --frozen-lockfile", ci)
         self.assertIn("pnpm install --frozen-lockfile", dockerfile)
-        node_version = re.search(r"FROM node:([\d.]+)-alpine", dockerfile)[1]
+        node_version = re.search(r"\bnode:([\d.]+)-alpine AS builder", dockerfile)[1]
         pnpm_version = re.search(r"corepack prepare pnpm@([\d.]+)", dockerfile)[1]
         self.assertIn(f"node-version: '{node_version}'", ci)
         self.assertIn(f"corepack prepare pnpm@{pnpm_version} --activate", ci)
@@ -148,10 +177,15 @@ class ReleaseWorkflowTests(unittest.TestCase):
             for checkout in checkouts:
                 self.assertIn("persist-credentials: false", checkout)
                 selected = re.search(r"ref: \$\{\{ (.*?) \}\}", checkout)[1]
-                self.assertIn(selected, {
-                    "github.sha", "inputs.source_sha || github.sha",
-                    "steps.selection.outputs.source_sha", "needs.prepare.outputs.source_sha",
-                })
+                self.assertIn(
+                    selected,
+                    {
+                        "github.sha",
+                        "inputs.source_sha || github.sha",
+                        "steps.selection.outputs.source_sha",
+                        "needs.prepare.outputs.source_sha",
+                    },
+                )
         package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
         self.assertNotIn("release", package["scripts"])
 

@@ -71,7 +71,10 @@ class StableWorkflowTests(unittest.TestCase):
     ):
         docker = job("docker")
         self.assertIn("context: .local/release-source", docker)
-        self.assertIn("file: .local/release-source/Dockerfile", docker)
+        self.assertIn(
+            "file: ${{ inputs.channel == 'first-delivery' && 'Dockerfile' || '.local/release-source/Dockerfile' }}",
+            docker,
+        )
         self.assertIn("path: .local/release-source", docker)
         self.assertIn("ref: ${{ needs.prepare.outputs.source_sha }}", docker)
         self.assertIn(

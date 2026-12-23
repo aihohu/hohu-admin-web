@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from tools.ops import release_build as build
+from tools.ops import release_recovery as recovery
 from tools.ops import release_registry as registry
 
 # Index digests from the published v0.1.6 release.json, identical on both hosts.
@@ -62,6 +63,22 @@ def check_source(work, expected):
     ):
         raise ValueError("Stale source")
     tag = expected["tag"]
+    if (
+        os.environ.get("CHECK_FIRST_DELIVERY") == "true"
+        and (Path.cwd() / recovery.PLAN).exists()
+    ):
+        plan = recovery.local_plan(Path.cwd())
+        if tag != plan["tag"] or expected["repository"] != plan["repository"]:
+            raise ValueError("Mismatched release plan")
+        recovery.pending(plan, get, sha)
+        runs = get("actions/workflows/release.yml/runs?per_page=1")["workflow_runs"]
+        if (
+            len(runs) != 1
+            or runs[0]["status"] != "completed"
+            or runs[0]["run_number"] + 1 != plan["delivery_run_number"]
+        ):
+            raise ValueError("Stale first delivery slot")
+        return
     refs = get(f"git/matching-refs/tags/{tag}")
     releases = get("releases?per_page=100")
     if (
@@ -144,14 +161,20 @@ def download(work, image, digest):
 
 def check(work):
     with stage("dispatch, configuration and source"):
-        expected = build.environment_identity()
+        tag = (
+            "v"
+            + registry.decode(
+                (Path(__file__).resolve().parents[2] / "package.json").read_bytes()
+            )["version"]
+        )
+        expected = build.environment_identity({"RELEASE_TAG": tag, **os.environ})
         repo = expected["repository"]
         target = "registry.cn-beijing.aliyuncs.com/hohu/" + repo.split("/")[1]
         if (
             os.environ["DEFAULT_BRANCH"] != "main"
             or expected["schema_version"] != 1
             or expected["mirror_image"] != target
-            or expected["tag"] != "v0.2.0"
+            or expected["tag"] != tag
         ):
             raise ValueError("Invalid preflight context")
         for prefix in ("GHCR", "ACR"):

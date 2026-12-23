@@ -12,6 +12,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
+from tools.ops import release_recovery as recovery
 from tools.ops import release_registry as registry
 from tools.ops import sync_image_mirror as mirror
 from tools.ops.release_tag import GitHub, manage_tag
@@ -48,14 +49,20 @@ def identity(repository, sha, tag, run_id, target, *, provenance=None):
         "source_image": source,
         "mirror_image": target,
     }
-    if provenance is not None:
+    if isinstance(provenance, dict) and provenance.get("channel") == recovery.CHANNEL:
+        result["provenance"] = recovery.validate_identity(
+            provenance, repository, sha, tag, run_id, target
+        )
+        result["schema_version"] = 3
+    elif provenance is not None:
         result["provenance"] = validate_provenance(provenance, repository, tag)
         result["schema_version"] = 2
     return result
 
 
-def environment_identity():
-    env = os.environ
+def environment_identity(env=None):
+    if env is None:
+        env = os.environ
     if env.get("RELEASE_EXCLUSIVE_WRITER_CONFIRMED") != "true":
         raise ValueError(
             "Exclusive writer policy must remain confirmed during recovery"
@@ -83,6 +90,17 @@ def environment_identity():
             raise ValueError("Stable provenance does not match this controller")
     elif source_sha != env["GITHUB_SHA"]:
         raise ValueError("An alternate application source requires stable provenance")
+    if isinstance(provenance, dict) and provenance.get("channel") == recovery.CHANNEL:
+        plan = recovery.local_plan(Path.cwd())
+        if (
+            env.get("RELEASE_CHANNEL") != recovery.CHANNEL
+            or plan != provenance.get("plan")
+            or str(plan["delivery_run_number"]) != env.get("GITHUB_RUN_NUMBER")
+            or env.get("RELEASE_MODE") != "release"
+        ):
+            raise ValueError("Unreviewed first delivery")
+    elif env.get("RELEASE_CHANNEL") == recovery.CHANNEL:
+        raise ValueError("First delivery requires reviewed provenance")
     return identity(
         env["GITHUB_REPOSITORY"],
         source_sha,
@@ -94,7 +112,7 @@ def environment_identity():
 
 
 def controller_commit(expected):
-    if expected["schema_version"] == 2:
+    if expected["schema_version"] in (2, 3):
         return expected["provenance"]["controller_sha"]
     return expected["source_sha"]
 
@@ -306,12 +324,21 @@ def restore(api, expected):
         str(run.get("id")) != run_id
         or run.get("run_attempt") != 1
         or run.get("head_sha") != controller_commit(expected)
-        or (expected["schema_version"] == 2 and run.get("head_branch") != "main")
+        or (expected["schema_version"] in (2, 3) and run.get("head_branch") != "main")
+        or (
+            expected["schema_version"] == 3
+            and run.get("run_number")
+            != expected["provenance"]["plan"]["delivery_run_number"]
+        )
         or run.get("event") != "workflow_dispatch"
         or run.get("path") != ".github/workflows/release.yml"
         or run.get("repository", {}).get("full_name") != expected["repository"]
     ):
         raise ValueError("Original workflow run identity mismatch")
+    if expected["schema_version"] == 3:
+        recovery.verify_origin(
+            expected["provenance"]["plan"], lambda path: api.request("GET", path)
+        )
     response = api.request("GET", f"actions/runs/{run_id}/attempts/1/jobs?per_page=100")
     jobs = response["jobs"]
     if response["total_count"] != len(jobs):
@@ -322,6 +349,13 @@ def restore(api, expected):
         or builds[0].get("status") != "completed"
         or builds[0].get("conclusion") != "success"
         or builds[0].get("head_sha") != controller_commit(expected)
+        or (
+            expected["schema_version"] == 3
+            and (
+                str(builds[0].get("run_id")) != run_id
+                or builds[0].get("run_attempt") != 1
+            )
+        )
     ):
         raise ValueError("Original first-attempt build did not succeed")
     response = api.request("GET", f"actions/runs/{run_id}/artifacts?per_page=100")
@@ -431,14 +465,19 @@ def publish(api, expected, record_path, evidence_path, notes):
         "\n\nThis announcement confirms component delivery only. "
         "It does not certify a Backend/Web product combination.\n"
     )
-    manage_tag(
-        api,
-        "verify",
-        tag=expected["tag"],
-        sha=expected["source_sha"],
-        repository=expected["repository"],
-        run_id=expected["run_id"],
-    )
+    if expected["schema_version"] == 3:
+        recovery.verify_tag(
+            expected["provenance"]["plan"], lambda path: api.request("GET", path)
+        )
+    else:
+        manage_tag(
+            api,
+            "verify",
+            tag=expected["tag"],
+            sha=expected["source_sha"],
+            repository=expected["repository"],
+            run_id=expected["run_id"],
+        )
     tag = expected["tag"]
     release = api.request("GET", f"releases/tags/{tag}", missing_ok=True)
     if release is None:
@@ -500,6 +539,15 @@ def main():
         if args.action in {"preflight", "record"}:
             guard("release", os.environ.get("GITHUB_RUN_ATTEMPT", ""))
         if args.action == "preflight":
+            if expected["schema_version"] == 3:
+                # Source selection rejected caller overrides. This job receives
+                # the verified output, bound to the local plan by environment_identity.
+                api = GitHub(expected["repository"], os.environ["GH_TOKEN"])
+                recovery.pending(
+                    expected["provenance"]["plan"],
+                    lambda path: api.request("GET", path),
+                    controller_commit(expected),
+                )
             write(
                 args.preflight,
                 preflight(
