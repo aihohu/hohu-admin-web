@@ -50,6 +50,8 @@ class GitHubFixture:
         self.asset_content = {}
         self.fail = None
         self.uploads = []
+        self.upload_ids = []
+        self.extra = []
 
     def reset_archive(self, raw, name=build.RECORD_NAME):
         buffer = io.BytesIO()
@@ -75,13 +77,26 @@ class GitHubFixture:
                 "object": {"type": "commit", "sha": e["source_sha"]},
                 "message": f"Release {e['tag']}\n\nGitHub Actions run: https://github.com/{REPO}/actions/runs/{e['run_id']}\n",
             }
+        if path == "releases?per_page=100":
+            if self.fail == "read":
+                raise ValueError("GitHub authorization unknown")
+            return copy.deepcopy(([self.release] if self.release else []) + self.extra)
+        if path == "releases/42" and method == "GET":
+            return copy.deepcopy(self.release)
         if path.startswith("releases/tags/"):
+            # The by-tag endpoint only guarantees published releases.
+            if self.release is not None and self.release["draft"]:
+                return None
             assert missing_ok
             if self.fail == "read":
                 raise ValueError("GitHub authorization unknown")
             return copy.deepcopy(self.release)
         if path == "releases" and method == "POST":
-            self.release = {"id": 42, **payload}
+            self.release = {
+                "id": 42,
+                **payload,
+                "upload_url": f"https://uploads.github.com/repos/{REPO}/releases/42/assets{{?name,label}}",
+            }
             if self.fail == "create_ack":
                 raise ValueError("Lost create response")
             return copy.deepcopy(self.release)
@@ -99,8 +114,8 @@ class GitHubFixture:
             return self.archive
         return self.asset_content[int(path.rsplit("/", 1)[1])]
 
-    def upload(self, tag, path):
-        assert tag == self.expected["tag"]
+    def upload(self, release, path):
+        self.upload_ids.append(release["id"] if isinstance(release, dict) else release)
         self.uploads.append(path.name)
         number = 100 + len(self.assets)
         self.assets[path.name] = {"id": number, "name": path.name}
@@ -423,6 +438,96 @@ class BuildEvidenceTests(unittest.TestCase):
                 )
                 self.assertEqual(self.api.uploads.count(build.RECORD_NAME), 1)
 
+    def test_draft_requires_unique_matching_source_and_run_before_writes(self):
+        for field, value in (
+            ("target_commitish", "b" * 40),
+            ("body", "draft created by a different run"),
+            ("id", True),
+            ("prerelease", True),
+            ("draft", None),
+            ("duplicate", None),
+            ("incomplete", None),
+        ):
+            with self.subTest(field=field):
+                self.api = GitHubFixture(self.expected, self.raw)
+                self.api.fail = "create_ack"
+                with self.assertRaises(ValueError):
+                    self.publish()
+                self.api.fail = None
+                if field == "duplicate":
+                    self.api.extra.append({**self.api.release, "id": 43})
+                elif field == "incomplete":
+                    self.api.extra = [{"tag_name": f"v2.1.{i}"} for i in range(99)]
+                else:
+                    self.api.release[field] = value
+                self.api.calls.clear()
+                with self.assertRaises(ValueError):
+                    self.publish()
+                self.assertFalse(self.api.uploads)
+                self.assertTrue(all(method == "GET" for method, *_ in self.api.calls))
+
+    def test_release_id_readback_must_match_before_writes(self):
+        self.api.fail = "create_ack"
+        with self.assertRaises(ValueError):
+            self.publish()
+        self.api.fail = None
+        original = self.api.request
+
+        def read(method, path, *args, **kwargs):
+            result = original(method, path, *args, **kwargs)
+            if method == "GET" and path == "releases/42":
+                result["id"] = 43
+            return result
+
+        with (
+            patch.object(self.api, "request", side_effect=read),
+            self.assertRaises(ValueError),
+        ):
+            self.publish()
+        self.assertEqual(self.api.uploads, [])
+
+    def test_draft_change_during_upload_stops_publication(self):
+        upload = self.api.upload
+
+        def changed(release, path):
+            upload(release, path)
+            self.api.release["body"] = "different draft"
+
+        with (
+            patch.object(self.api, "upload", side_effect=changed),
+            self.assertRaises(ValueError),
+        ):
+            self.publish()
+        self.assertTrue(self.api.release["draft"])
+        self.assertFalse(any(method == "PATCH" for method, *_ in self.api.calls))
+
+    def test_published_evidence_is_never_backfilled(self):
+        self.publish()
+        self.api.assets.pop(build.RECORD_NAME)
+        with self.assertRaises(ValueError):
+            self.publish()
+        self.assertEqual(len(self.api.uploads), 2)
+
+    def test_upload_uses_verified_release_id_and_rejects_other_hosts(self):
+        client = build.DeliveryGitHub(REPO, "fixture")
+        url = f"https://uploads.github.com/repos/{REPO}/releases/42/assets"
+        release = {"id": 42, "upload_url": url + "{?name,label}"}
+        with (
+            patch("urllib.request.OpenerDirector.open") as run,
+            patch.object(build.subprocess, "run") as cli,
+        ):
+            run.return_value.__enter__.return_value.status = 201
+            client.upload(release, self.record_path)
+            cli.assert_not_called()
+            request = run.call_args.args[0]
+            self.assertEqual(request.full_url, url + "?name=component-build.json")
+            self.assertEqual(request.get_method(), "POST")
+            self.assertEqual(request.data, self.record_path.read_bytes())
+            for other in (url.replace("42", "43"), url.replace("uploads.", "other.")):
+                with self.assertRaises(ValueError):
+                    client.upload({**release, "upload_url": other}, self.record_path)
+            run.assert_called_once()
+
     def test_conflicting_asset_and_unknown_release_query_never_publish(self):
         self.api.fail = "read"
         with self.assertRaises(ValueError):
@@ -430,8 +535,10 @@ class BuildEvidenceTests(unittest.TestCase):
         self.assertFalse(
             any(method in {"POST", "PATCH"} for method, _, _ in self.api.calls)
         )
+        self.api.fail = "create_ack"
+        with self.assertRaises(ValueError):
+            self.publish()
         self.api.fail = None
-        self.api.release = {"id": 42, "tag_name": "v0.1.6", "draft": True}
         self.api.assets[build.RECORD_NAME] = {"id": 101, "name": build.RECORD_NAME}
         self.api.asset_content[101] = b"other original evidence"
         with self.assertRaises(ValueError):

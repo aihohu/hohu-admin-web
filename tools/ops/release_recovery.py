@@ -60,13 +60,18 @@ def proof(plan, controller):
     return {"channel": CHANNEL, "controller_sha": controller, "plan": plan}
 
 
+def approved_mirror(repository):
+    """The official preflight target must not follow mutable workflow variables."""
+    return "registry.cn-beijing.aliyuncs.com/hohu/" + repository.split("/")[1]
+
+
 def validate_identity(value, repository, sha, tag, run_id, target):
     plan = validate(value.get("plan"))
     require(
         value == proof(plan, value.get("controller_sha"))
         and (repository, sha, tag) == (WEB, plan["source_sha"], plan["tag"])
         and run_id != plan["tag_run_id"]
-        and target is not None,
+        and target == approved_mirror(WEB),
         "First delivery differs from the reviewed source or original run",
     )
     return value
@@ -181,6 +186,8 @@ def select(plan, env):
         and env.get("DEFAULT_BRANCH") == "main"
         and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
         and env.get("ACR_MIRROR_ENABLED") == "true"
+        and (env.get("ACR_REGISTRY"), env.get("ACR_REPOSITORY"))
+        == tuple(approved_mirror(WEB).split("/", 1))
         and env.get("RELEASE_EXCLUSIVE_WRITER_CONFIRMED") == "true"
         and not env.get("RELEASE_SOURCE_SHA")
         and not env.get("RELEASE_PEER_SHA"),

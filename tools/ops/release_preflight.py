@@ -169,7 +169,7 @@ def check(work):
         )
         expected = build.environment_identity({"RELEASE_TAG": tag, **os.environ})
         repo = expected["repository"]
-        target = "registry.cn-beijing.aliyuncs.com/hohu/" + repo.split("/")[1]
+        target = recovery.approved_mirror(repo)
         if (
             os.environ["DEFAULT_BRANCH"] != "main"
             or expected["schema_version"] != 1

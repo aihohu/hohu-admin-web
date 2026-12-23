@@ -11,6 +11,8 @@ import subprocess
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlencode
+from urllib.request import Request, build_opener
 
 from tools.ops import release_recovery as recovery
 from tools.ops import release_registry as registry
@@ -303,15 +305,28 @@ class DeliveryGitHub(GitHub):
             raise ValueError("GitHub evidence download too large")
         return result.stdout
 
-    def upload(self, tag, path):
+    def upload(self, release, path):
+        # Do not resolve the tag a second time or send credentials to a redirect.
+        url = f"https://uploads.github.com/repos/{self.repository}/releases/{release['id']}/assets"
+        if release.get("upload_url") != url + "{?name,label}":
+            raise ValueError("Release upload endpoint does not match its ID")
+        request = Request(
+            url + "?" + urlencode({"name": path.name}),
+            data=path.read_bytes(),
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Content-Type": "application/octet-stream",
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2026-03-10",
+            },
+        )
         try:
-            subprocess.run(
-                ["gh", "release", "upload", tag, str(path), "--repo", self.repository],
-                check=True,
-                capture_output=True,
-                timeout=120,
-            )
-        except (subprocess.SubprocessError, OSError):
+            with build_opener(registry.NoRedirect).open(
+                request, timeout=120
+            ) as response:
+                if response.status != 201:
+                    raise ValueError("Release upload was not confirmed")
+        except OSError:
             raise ValueError(
                 "Release evidence upload outcome unknown; read back on retry"
             ) from None
@@ -439,25 +454,68 @@ def delivery_evidence(
     }
 
 
-def preserve_asset(api, release, tag, path):
-    assets = api.request("GET", f"releases/{release['id']}/assets?per_page=100")
-    if not isinstance(assets, list) or len(assets) >= 100:
-        raise ValueError("Release asset inventory incomplete")
-    matches = [a for a in assets if a.get("name") == path.name]
+def inventory(api, path):
+    entries = api.request("GET", path + "?per_page=100")
+    if not isinstance(entries, list) or len(entries) >= 100:
+        raise ValueError("Release inventory incomplete")
+    return entries
+
+
+def release_id(release):
+    value = release.get("id")
+    if type(value) is not int or value <= 0:
+        raise ValueError("Invalid release ID")
+    return value
+
+
+def find_release(api, payload):
+    # The tag endpoint only guarantees published releases. The publication job
+    # has contents:write, so its inventory also includes pending drafts.
+    matches = [
+        item
+        for item in inventory(api, "releases")
+        if item["tag_name"] == payload["tag_name"]
+    ]
     if len(matches) > 1:
-        raise ValueError("Ambiguous release evidence asset")
-    if not matches:
-        api.upload(tag, path)
-        # An upload acknowledgement is insufficient: verify stored bytes too.
-        assets = api.request("GET", f"releases/{release['id']}/assets?per_page=100")
-        matches = [a for a in assets if a.get("name") == path.name]
+        raise ValueError("Ambiguous release for this tag")
+    candidate = matches[0] if matches else api.request("POST", "releases", payload)
+    return read_release(api, candidate, payload)
+
+
+def read_release(api, candidate, payload):
+    rid = release_id(candidate)
+    release = api.request("GET", f"releases/{rid}")
     if (
-        len(matches) != 1
-        or api.download(f"releases/assets/{matches[0]['id']}") != path.read_bytes()
+        release_id(release) != rid
+        or release.get("draft") is not candidate.get("draft")
+        or type(release.get("draft")) is not bool
+        or release.get("prerelease") is not False
+        or release.get("tag_name") != payload["tag_name"]
+        or release.get("target_commitish") != payload["target_commitish"]
     ):
-        raise ValueError(
-            "Release evidence differs; existing assets are never overwritten"
-        )
+        raise ValueError("Release identity mismatch")
+    if release["draft"] and (
+        release.get("name") != payload["name"]
+        or not isinstance(release.get("body"), str)
+        or release["body"].replace("\r\n", "\n").rstrip() != payload["body"].rstrip()
+    ):
+        raise ValueError("Draft does not match the verified release run")
+    return release
+
+
+def missing_assets(api, release, paths):
+    assets = inventory(api, f"releases/{release['id']}/assets")
+    missing = []
+    for path in paths:
+        matches = [a for a in assets if a["name"] == path.name]
+        if not matches:
+            missing.append(path)
+        elif (
+            len(matches) != 1
+            or api.download(f"releases/assets/{matches[0]['id']}") != path.read_bytes()
+        ):
+            raise ValueError("Release evidence differs or is ambiguous")
+    return missing
 
 
 def publish(api, expected, record_path, evidence_path, notes):
@@ -479,33 +537,36 @@ def publish(api, expected, record_path, evidence_path, notes):
             run_id=expected["run_id"],
         )
     tag = expected["tag"]
-    release = api.request("GET", f"releases/tags/{tag}", missing_ok=True)
-    if release is None:
-        release = api.request(
-            "POST",
-            "releases",
-            {
-                "tag_name": tag,
-                "target_commitish": expected["source_sha"],
-                "name": tag,
-                "body": notes,
-                "draft": True,
-                "prerelease": False,
-            },
-        )
-    if release.get("tag_name") != tag:
-        raise ValueError("Release identity mismatch")
-    preserve_asset(api, release, tag, record_path)
-    preserve_asset(api, release, tag, evidence_path)
-    if release.get("draft") is True:
+    # The draft carries the build identity even if the create response is lost
+    # before the first evidence file can be attached.
+    marker = f"<!-- hohu-delivery {expected['run_id']} {registry.digest(record_path.read_bytes())} -->"
+    payload = {
+        "tag_name": tag,
+        "target_commitish": expected["source_sha"],
+        "name": tag,
+        "body": notes + marker,
+        "draft": True,
+        "prerelease": False,
+    }
+    release = find_release(api, payload)
+    paths = (record_path, evidence_path)
+    missing = missing_assets(api, release, paths)
+    if release["draft"]:
+        for path in missing:
+            read_release(api, release, payload)
+            api.upload(release, path)
+        if missing and missing_assets(api, release, paths):
+            raise ValueError("Release evidence not confirmed by readback")
+        read_release(api, release, payload)
         api.request(
             "PATCH", f"releases/{release['id']}", {"draft": False, "body": notes}
         )
-    elif release.get("draft") is not False:
-        raise ValueError("Release publication state unknown")
+    elif missing:
+        raise ValueError("Published release evidence is incomplete")
     published = api.request("GET", f"releases/tags/{tag}", missing_ok=True)
     if (
         not published
+        or release_id(published) != release["id"]
         or published.get("tag_name") != tag
         or published.get("draft") is not False
     ):
@@ -515,7 +576,15 @@ def publish(api, expected, record_path, evidence_path, notes):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "action", choices=("guard", "preflight", "record", "restore", "publish")
+        "action",
+        choices=(
+            "guard",
+            "check-identity",
+            "preflight",
+            "record",
+            "restore",
+            "publish",
+        ),
     )
     parser.add_argument("--mode", choices=("release", "test"), default="release")
     parser.add_argument(
@@ -536,6 +605,8 @@ def main():
             guard(args.mode, os.environ.get("GITHUB_RUN_ATTEMPT", ""))
             return
         expected = environment_identity()
+        if args.action == "check-identity":
+            return
         if args.action in {"preflight", "record"}:
             guard("release", os.environ.get("GITHUB_RUN_ATTEMPT", ""))
         if args.action == "preflight":

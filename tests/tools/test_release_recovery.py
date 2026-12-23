@@ -70,6 +70,8 @@ class FirstDeliveryTests(unittest.TestCase):
             dict(repository="aihohu/hohu-admin"),
             dict(tag="v3.8.15"),
             dict(target=None),
+            dict(target=MIRROR.replace("beijing", "shanghai")),
+            dict(target=MIRROR.replace("/hohu/", "/other/")),
             dict(sha=CONTROLLER),
             dict(run_id="37"),
             dict(provenance={**PROOF, "controller_sha": SOURCE}),
@@ -131,6 +133,8 @@ class FirstDeliveryTests(unittest.TestCase):
             RELEASE_SOURCE_SHA=SOURCE,
             RELEASE_PEER_SHA=SOURCE,
             ACR_MIRROR_ENABLED="false",
+            ACR_REGISTRY="registry.cn-shanghai.aliyuncs.com",
+            ACR_REPOSITORY="other/hohu-admin-web",
             RELEASE_EXCLUSIVE_WRITER_CONFIRMED="",
             GITHUB_EVENT_NAME="pull_request",
         ).items():
@@ -148,6 +152,12 @@ class FirstDeliveryTests(unittest.TestCase):
         )
         self.assertIn("tools.ops.release_build preflight", y)
         self.assertIn("tools.ops.release_build guard", y)
+        for job in ("acr", "github-release"):
+            body = y.split(f"\n  {job}:\n", 1)[1]
+            self.assertIn(
+                "tools.ops.release_build check-identity",
+                body.split("ACR_PASSWORD:", 1)[0],
+            )
         self.assertIn(
             "actions: read",
             (ROOT / ".github/workflows/release-preflight.yml").read_text(),
@@ -291,6 +301,8 @@ class FirstDeliveryTests(unittest.TestCase):
             api.uploads, ["component-build.json", "component-delivery.json"]
         )
         self.assertEqual(sample.record_path.read_bytes(), raw)
+        self.assertEqual(sum(c[:2] == ("POST", "releases") for c in api.calls), 1)
+        self.assertEqual(api.upload_ids, [42, 42])
         for obj, key, bad in (
             (api.job, "run_id", 37),
             (api.job, "run_attempt", 2),
@@ -396,6 +408,19 @@ class FirstDeliveryTests(unittest.TestCase):
                 build.main()
             self.assertEqual(json.loads(output.read_bytes())["identity"], record())
             self.assertTrue(api.called)
+            for key, value in (
+                ("ACR_REGISTRY", "registry.cn-shanghai.aliyuncs.com"),
+                ("ACR_REPOSITORY", "other/hohu-admin-web"),
+            ):
+                for attempt in ("1", "2"):
+                    with (
+                        self.subTest(key=key, attempt=attempt),
+                        patch.dict(
+                            os.environ, {key: value, "GITHUB_RUN_ATTEMPT": attempt}
+                        ),
+                        self.assertRaises(ValueError),
+                    ):
+                        build.environment_identity()
             with (
                 patch.dict(os.environ, {"RELEASE_SOURCE_SHA": "e" * 40}),
                 self.assertRaises(ValueError),

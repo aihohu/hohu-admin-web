@@ -383,6 +383,10 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - name: Verify the first delivery target before authentication
+        if: inputs.channel == 'first-delivery'
+        run: python3 -B -m tools.ops.release_build check-identity
+
       - name: Install Skopeo
         run: |
           sudo apt-get update
@@ -424,9 +428,11 @@ jobs:
             --source "$SOURCE_IMAGE" --registry "$ACR_REGISTRY" --repository "$ACR_REPOSITORY" \
             --digest "$IMAGE_DIGEST" --tags-file "$MIRROR_WORK_DIR/tags.txt" \
             --work-dir "$MIRROR_WORK_DIR" --report "$MIRROR_REPORT"
-          printf '### ACR image mirror\n\n```json\n' >> "$GITHUB_STEP_SUMMARY"
-          cat "$MIRROR_REPORT" >> "$GITHUB_STEP_SUMMARY"
-          printf '\n```\n' >> "$GITHUB_STEP_SUMMARY"
+          {
+            printf '### ACR image mirror\n\n```json\n'
+            cat "$MIRROR_REPORT"
+            printf '\n```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload mirror verification report
         uses: actions/upload-artifact@v4
@@ -478,6 +484,10 @@ jobs:
           ref: ${{ needs.prepare.outputs.source_sha }}
           path: .local/release-source
           persist-credentials: false
+
+      - name: Verify the first delivery target before authentication
+        if: inputs.channel == 'first-delivery'
+        run: python3 -B -m tools.ops.release_build check-identity
 
       - name: Install delivery verification tooling
         run: |
