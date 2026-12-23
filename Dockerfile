@@ -1,5 +1,6 @@
 # --- Build Stage ---
-FROM node:24.16.0-alpine AS builder
+# Vite emits static files shared by all target architectures.
+FROM --platform=$BUILDPLATFORM node:24.16.0-alpine AS builder
 
 RUN corepack enable && corepack prepare pnpm@11.5.3 --activate
 
@@ -24,7 +25,15 @@ RUN WEB_SOURCE_SHA="$WEB_SOURCE_SHA" pnpm build
 
 # --- Production Stage ---
 FROM nginx:1.31.2-alpine
+ARG TARGETARCH
 ENV UPLOAD_REQUEST_MAX_BYTES=105906176
+
+# A local single-platform base may otherwise be relabelled for both targets.
+RUN actual="$(apk --print-arch)" && \
+    case "$TARGETARCH:$actual" in \
+      amd64:x86_64|arm64:aarch64) ;; \
+      amd64:*|arm64:*) echo "Nginx architecture $actual does not match $TARGETARCH" >&2; exit 1 ;; \
+    esac
 
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=builder /app/dist /usr/share/nginx/html
