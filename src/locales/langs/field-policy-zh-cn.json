@@ -54,6 +54,7 @@
   "optionalContacts": "新增部门时可省略 {fields}。填写这些字段仍需单独授权。",
   "ai_tool_user_list": "AI 查询用户列表",
   "ai_tool_user_lookup": "AI 查看用户详情",
+  "ai_tool_user_create": "AI 创建用户（默认角色）",
   "delivery_agent-list": "选择聊天助手",
   "delivery_conversation-list": "查看本人会话",
   "delivery_conversation-write": "维护本人会话",
