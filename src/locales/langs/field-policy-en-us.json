@@ -54,6 +54,7 @@
   "optionalContacts": "Creating a department may omit {fields}. Supplying them still requires explicit permission.",
   "ai_tool_user_list": "AI user search",
   "ai_tool_user_lookup": "AI user detail",
+  "ai_tool_user_create": "AI user creation (default role)",
   "delivery_agent-list": "Select a chat agent",
   "delivery_conversation-list": "List own conversations",
   "delivery_conversation-write": "Manage own conversations",

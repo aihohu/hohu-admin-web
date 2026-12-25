@@ -32,18 +32,18 @@ tests/e2e/        # 端到端测试
 ## 开始工作前
 
 1. 先定位对应页面、API 服务、类型定义和 store，确认改动是否跨越前后端契约。
-2. 新功能、重构或重要交互变化必须先创建或更新后端仓库中的 `../hohu-admin/docs/<feature>.md`；跨项目使用同一份 spec，不在前端另建冲突版本。
-3. API 路径、请求/响应字段、错误码、权限或状态机变化必须先更新 spec，并与后端实现同步。
+2. 新页面、业务流程、重构、重要交互及跨模块变更先按[开发流程](https://github.com/aihohu/hohu-admin/blob/main/docs/DEV-GUIDELINES.md#先确定设计与验收)更新内部设计。跨仓共用一份主规格，优先沿用工作区 `.local/docs/specs/` 的原文或受控协作空间中的版本。
+3. API 路径、请求、响应、错误码、权限或状态机变化先明确边界和验收用例，再同步两端实现。公开手册按[文档规范](https://github.com/aihohu/hohu-admin/blob/main/docs/DOCUMENTATION.md)记录已交付行为。
 4. 遵循现有 Naive UI、UnoCSS、主题变量、布局和组件模式，不为局部需求引入第二套设计体系。
 5. 不要顺手修改任务无关文件，不要覆盖用户已有改动。
 
-纯文案、样式小修和测试补充可直接实现；新增页面、业务流程或 API 契约变化必须遵循 spec-first 和 TDD。
+纯文案、样式小修和测试补充无需新建规格。根因明确、契约不变且不涉及上述边界的单模块修复可直接进入 TDD，在已有规格或任务中补回归说明。
 
 ## 版本与分支
 
 - 开发前必须遵循 [版本与兼容发布规范](https://github.com/aihohu/hohu-admin/blob/main/docs/VERSIONING.md)，明确目标产品版本、组件版本及所属发布范围；Web 与后端正式发布版本必须和产品完全同号。多仓工作区优先读取本地 `hohu-admin/docs/VERSIONING.md`，单独克隆本仓库时使用上述主规范。
 - 日常代码从目标版本分支建立 `feat/*` / `fix/*`，通过 PR 合回 `release/<version>`，验收后合入 `main`；不得直接在 `main` 混合日常开发。紧急修复按主规范执行。
-- 保留已有未提交改动，不自动搬迁、丢弃或混入其他版本。提交、推送及正式发版须有用户明确授权，已有授权继续有效。
+- 保留已有未提交改动，不自动搬迁、丢弃或混入其他版本。提交、推送、合并和正式发布须有明确授权。在已确认的仓库、动作、目标和候选限制内沿用授权。新提交仍须验证，限定 SHA 的授权不外推。
 
 ## 开发命令
 
@@ -54,8 +54,8 @@ pnpm install
 pnpm dev
 pnpm build
 pnpm build:test
-pnpm lint
-pnpm fmt
+pnpm lint                 # 自动修复，可能改写源码
+pnpm fmt                  # 格式化，可能改写源码
 pnpm typecheck
 pnpm gen-route
 pnpm exec vitest run
@@ -70,12 +70,12 @@ pnpm exec vitest run
 1. 先添加失败的组件、store、工具或交互测试。
 2. 运行最小测试范围确认测试因目标行为失败。
 3. 实现最小改动，不混入无关重构。
-4. 运行 `pnpm lint && pnpm fmt && pnpm typecheck`。
-5. 运行相关测试和前端全量测试；涉及构建配置或路由时再运行 `pnpm build`。
+4. 运行 `pnpm exec oxlint`、`pnpm exec eslint .`、`pnpm exec oxfmt --check` 和 `pnpm typecheck`。冻结复审使用这些只读命令。`pnpm lint` 和 `pnpm fmt` 会改写文件，限开发阶段使用并核对差异。
+5. 开发过程中执行相关回归。功能完成和交付验收执行前端全量测试，涉及构建配置或路由时再运行 `pnpm build`。
 6. 覆盖率不得低于 70%。
-7. 回写 `../hohu-admin/docs/<feature>.md` 中的 Plan 状态、决策和回归测试路径。
+7. 将设计决策和回归路径回填到原内部规格。仅重跑 CI 或复审时，在原验收记录追加结果。公开手册不写阶段计划、内部决策或一次性验收成绩。
 
-单元测试由 Vitest + jsdom 执行，文件放在 `src/**/__tests__/**/*.spec.ts`。端到端测试放在 `tests/e2e/`，遵循目录中已有测试工具和 fixture。
+单元测试由 Vitest + jsdom 执行，文件放在 `src/**/__tests__/**/*.spec.ts`。浏览器测试放在 `tests/e2e/`，遵循已有环境配置与 fixture。
 
 ## 页面、路由和权限
 
@@ -144,9 +144,9 @@ pnpm exec vitest run
 
 - 测试用户可观察行为，不依赖 Vue 内部实现细节。
 - 组件测试覆盖 loading、成功、空状态、失败、权限和关键交互。
-- API/store 测试 mock 网络边界，不 mock 被测模块本身。
+- API/store 单测 mock 网络边界，保留被测模块的真实实现。单测不依赖执行顺序、真实后端或开发者本地状态。
 - 修复 bug 时添加能在修复前失败的回归测试。
-- 测试必须独立，不依赖执行顺序、真实后端或开发者本地状态。
+- 跨端业务验收使用隔离的真实后端，核对 UI、请求和持久结果。拦截网络响应的用例只证明交互。记录实际运行的项目、跳过项与原因。`pnpm e2e` 不含真实 Provider 验收，相关场景另用 `pnpm e2e:provider`。受控安装入口按 `playwright.policy.config.ts` 单独验证。
 - 对时间、随机值和 Snowflake ID 使用稳定 fixture，不把 ID 转成 number。
 - 路由或权限变化至少覆盖可访问与拒绝路径。
 

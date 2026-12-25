@@ -16,6 +16,11 @@ on:
 permissions:
   contents: read
 
+# A shared pending group also replaces queued checks. Isolate integration and retry runs.
+concurrency:
+  group: web-ci-${{ github.repository }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && inputs.source_sha == '' && !(startsWith(github.event.pull_request.head.ref, 'release/') && github.event.pull_request.base.ref == 'main') && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' && inputs.source_sha == '' && !(startsWith(github.event.pull_request.head.ref, 'release/') && github.event.pull_request.base.ref == 'main') }}
+
 jobs:
   verify:
     name: Check and build frontend
