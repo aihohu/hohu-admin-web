@@ -40,7 +40,7 @@
 
 ## 快速开始
 
-HoHu 0.2.0 可直接使用空数据库安装。请先阅读 [0.2 受控安装指南](https://github.com/aihohu/hohu-admin/blob/release/0.2.0/docs/CONTROLLED-INSTALL.md)，准备配套的 Backend、Web、PostgreSQL 和 Redis。首次安装由宿主控制器迁移和初始化，随后在原后台地址完成租户权限配置。无需安装旧版。
+HoHu 0.2.1 可直接使用空数据库安装。请先阅读 [0.2 受控安装指南](https://github.com/aihohu/hohu-admin/blob/release/0.2.1/docs/CONTROLLED-INSTALL.md)，准备配套的 Backend、Web、PostgreSQL 和 Redis。首次安装由宿主控制器迁移和初始化，随后在原后台地址完成租户权限配置。无需安装旧版。
 
 开发环境需要 Git、Python 3.12+、uv、Node.js 和 pnpm。单独开发 Web 时可连接已准备好的后端。
 
@@ -62,9 +62,9 @@ npx skills@latest add aihohu/hohu-skills
 
 设备借用是需要实现的开发示例。Skills 提供工作流，不代替依赖安装和服务配置；应用内 AI 与编程助手的模型分别配置。完整流程见 [AI 辅助开发](https://hohu.org/zh/guide/ai-coding.html)。
 
-### 连接 Backend 0.2.0
+### 连接 Backend 0.2.1
 
-完整首装时，将已核验的 Web 构建目录和对应的完整提交 SHA 交给宿主控制器。在原后台地址进入「角色管理 → 权限配置」，按[安装指南](https://github.com/aihohu/hohu-admin/blob/release/0.2.0/docs/CONTROLLED-INSTALL.md)完成首次激活，返回角色列表并结束准备会话。日常使用已启用角色保存的租户时，修改菜单与字段权限后点击一次「保存」即可生效。
+完整首装时，将已核验的 Web 构建目录和对应的完整提交 SHA 交给宿主控制器。在原后台地址进入「角色管理 → 权限配置」，按[安装指南](https://github.com/aihohu/hohu-admin/blob/release/0.2.1/docs/CONTROLLED-INSTALL.md)完成首次激活，返回角色列表并结束准备会话。日常使用已启用角色保存的租户时，修改菜单与字段权限后点击一次「保存」即可生效。
 
 ### 单独运行 Web
 
@@ -96,7 +96,7 @@ pnpm build
 
 | 场景            | 说明                                                                                                                                 |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| 全栈部署        | 按 [0.2 受控安装指南](https://github.com/aihohu/hohu-admin/blob/release/0.2.0/docs/CONTROLLED-INSTALL.md) 固定配套镜像并配置启动交接 |
+| 全栈部署        | 按 [0.2 受控安装指南](https://github.com/aihohu/hohu-admin/blob/release/0.2.1/docs/CONTROLLED-INSTALL.md) 固定配套镜像并配置启动交接 |
 | 自定义 Web 镜像 | 参考 Dockerfile；运行时 Nginx 使用 API_URL 转发后端，地址需以 `/` 结尾，见 [nginx.conf.template](./nginx.conf.template)              |
 | 托管 dist       | 将 dist 内容放到静态服务器，配置 `/api/` 代理；默认 history 路由需要回退到 `/index.html`                                             |
 | 本地预览        | `pnpm preview` 默认端口 9725，仅预览静态产物，不提供开发环境 API 代理                                                                |

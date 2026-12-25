@@ -40,7 +40,7 @@ This repository provides HoHu's Vue 3 Web frontend, including application AI ass
 
 ## Quick start
 
-Install HoHu 0.2.0 on an empty database. Follow the [controlled installation guide](https://github.com/aihohu/hohu-admin/blob/release/0.2.0/docs/CONTROLLED-INSTALL.md) to pair Backend and Web with PostgreSQL and Redis. The host controller migrates and seeds the database. Complete tenant setup at the regular console address. No previous release is required.
+Install HoHu 0.2.1 on an empty database. Follow the [controlled installation guide](https://github.com/aihohu/hohu-admin/blob/release/0.2.1/docs/CONTROLLED-INSTALL.md) to pair Backend and Web with PostgreSQL and Redis. The host controller migrates and seeds the database. Complete tenant setup at the regular console address. No previous release is required.
 
 For development, prepare Git, Python 3.12+, uv, Node.js and pnpm. Web development can use a running backend.
 
@@ -62,9 +62,9 @@ For an existing project, install and use Skills from the common Backend/Web root
 
 Equipment lending is a development example to implement. Skills provide workflows, not dependency installation or service configuration. Application AI and coding-assistant models are configured separately. See [AI-assisted development](https://hohu.org/guide/ai-coding.html) for the full workflow.
 
-### Connect to Backend 0.2.0
+### Connect to Backend 0.2.1
 
-Supply the verified Web build and its full source commit to the host controller. At the usual console address, open Role Management, select Permissions and follow the [installation guide](https://github.com/aihohu/hohu-admin/blob/release/0.2.0/docs/CONTROLLED-INSTALL.md) to activate tenant policies. Finish the preparation session from the role list. In normal operation, tenants with role saving enabled apply menu and field changes in one save.
+Supply the verified Web build and its full source commit to the host controller. At the usual console address, open Role Management, select Permissions and follow the [installation guide](https://github.com/aihohu/hohu-admin/blob/release/0.2.1/docs/CONTROLLED-INSTALL.md) to activate tenant policies. Finish the preparation session from the role list. In normal operation, tenants with role saving enabled apply menu and field changes in one save.
 
 ### Run Web independently
 
@@ -96,7 +96,7 @@ Production builds use `prod` mode and write to `dist/`. The current `.env.prod` 
 
 | Scenario                    | Setup                                                                                                                                                   |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Full application deployment | Pin matching images and follow the [0.2 installation guide](https://github.com/aihohu/hohu-admin/blob/release/0.2.0/docs/CONTROLLED-INSTALL.md).        |
+| Full application deployment | Pin matching images and follow the [0.2 installation guide](https://github.com/aihohu/hohu-admin/blob/release/0.2.1/docs/CONTROLLED-INSTALL.md).        |
 | Custom Web image            | See Dockerfile; runtime Nginx uses API_URL for backend forwarding and requires a trailing `/`, as shown in [nginx.conf.template](./nginx.conf.template) |
 | Hosting dist                | Serve the dist contents, proxy `/api/`, and fall back to `/index.html` for the default history routing                                                  |
 | Local preview               | `pnpm preview` defaults to port 9725 and serves static output without the development API proxy                                                         |

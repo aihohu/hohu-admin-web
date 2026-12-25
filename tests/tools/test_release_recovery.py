@@ -2,10 +2,17 @@
 
 import copy
 import json
+import os
+import sys
+import tempfile
 import unittest
+from contextlib import chdir, redirect_stderr
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from tools.ops import release_build as build
+from tools.ops import release_recovery as recovery
 from tools.ops import release_registry as registry
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,6 +31,40 @@ PLAN = dict(
     dockerfile_sha256=registry.digest(b"recipe"),
 )
 PROOF = dict(channel="first-delivery", controller_sha=CONTROLLER, plan=PLAN)
+
+
+class PullRequestSourceTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(chdir(root))
+        self.enterContext(patch.dict(os.environ, {"GITHUB_SHA": CONTROLLER}))
+        self.output = root / "output"
+        self.enterContext(
+            patch.object(
+                sys, "argv", ["recovery", "pr-source", "--github-output", str(self.output)]
+            )
+        )
+        self.plan = root / recovery.PLAN
+        self.plan.parent.mkdir()
+        (root / "package.json").write_text(json.dumps({"version": TAG[1:]}))
+        (root / "Dockerfile").write_bytes(b"recipe")
+
+    def test_removing_plan_restores_current_checkout(self):
+        self.plan.write_text(json.dumps(PLAN))
+        recovery.main()
+        self.assertEqual(self.output.read_text(), f"source_sha={SOURCE}\n")
+        self.plan.unlink()
+        self.output.unlink()
+        recovery.main()
+        self.assertEqual(self.output.read_text(), f"source_sha={CONTROLLER}\n")
+
+    def test_invalid_plan_cannot_fall_back_to_checkout(self):
+        for changed in ({"tag": "v9.9.9"}, {"dockerfile_sha256": registry.digest(b"changed")}):
+            with self.subTest(changed=changed), redirect_stderr(StringIO()):
+                self.plan.write_text(json.dumps({**PLAN, **changed}))
+                with self.assertRaises(SystemExit):
+                    recovery.main()
+                self.assertFalse(self.output.exists())
 
 
 def record(**changes):

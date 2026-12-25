@@ -57,6 +57,24 @@ def matches_branch(branch, patterns):
 
 
 class CIWorkflowTests(unittest.TestCase):
+    def test_only_first_attempts_on_ordinary_prs_share_a_concurrency_group(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text("utf-8")
+        concurrency = section(ci, "concurrency")
+        ordinary = (
+            "github.event_name == 'pull_request' && github.run_attempt == '1' "
+            "&& inputs.source_sha == '' "
+            "&& !(startsWith(github.event.pull_request.head.ref, 'release/') "
+            "&& github.event.pull_request.base.ref == 'main')"
+        )
+        # Even with cancellation disabled, a shared group can evict pending runs.
+        self.assertEqual(
+            concurrency.strip(),
+            "group: web-ci-${{ github.repository }}-${{ " + ordinary
+            + " && format('pr-{0}', github.event.pull_request.number) "
+            "|| format('run-{0}', github.run_id) }}\n"
+            "  cancel-in-progress: ${{ " + ordinary + " }}",
+        )
+
     def test_ci_keeps_default_branches_and_adds_release_push_and_pr_base(self):
         for filename in WORKFLOWS:
             workflow = (ROOT / ".github/workflows" / filename).read_text("utf-8")

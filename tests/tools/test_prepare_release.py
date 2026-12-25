@@ -114,9 +114,9 @@ class PrepareReleaseTests(unittest.TestCase):
 
     def test_role_save_and_maintenance_are_distinct_in_release_notes(self):
         version = json.loads((ROOT / "package.json").read_text("utf-8"))["version"]
-        if version != "0.2.0":
-            self.skipTest("0.2.0 installation contract")
         notes = runpy.run_path(str(TOOL))["prepare"](ROOT, "v" + version)
+        self.assertIn(f"Backend {version}", notes)
+        self.assertIn(f"Web {version}", notes)
         self.assertIn("take effect immediately", notes)
         self.assertIn("maintenance", notes)
         self.assertNotIn("Saving a candidate does not activate it", notes)

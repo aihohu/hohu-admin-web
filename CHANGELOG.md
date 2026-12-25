@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v0.2.1]
+
+### Role permissions
+
+- The field permission view now identifies AI user creation with the default role in English and Chinese. On tenants with role saving enabled, menu and field changes take effect immediately when saved.
+
+### Independent installation
+
+- Pair Web 0.2.1 with Backend 0.2.1 on an empty database. Use the matching build and source commit for the host controller. Follow `docs/CONTROLLED-INSTALL.md` in the Backend repository.
+- During maintenance, activate the tenant policies in Role Management and finish the preparation session before resuming database access.
+
 ## [v0.2.0]
 
 ### Role permissions
